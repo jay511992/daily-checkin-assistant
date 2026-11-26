@@ -1,0 +1,66 @@
+{
+  "manifest_version": 3,
+  "name": "多站每日签到助手",
+  "version": "1.12.0",
+  "description": "按顺序定时处理 Agent Router、apikey.casa、ChatflowsAI 与星驰 API 每日签到。",
+  "minimum_chrome_version": "120",
+  "permissions": [
+    "alarms",
+    "storage",
+    "notifications",
+    "declarativeNetRequestWithHostAccess"
+  ],
+  "host_permissions": [
+    "https://ps.air-outer.com/*",
+    "https://agentrouter.org/*",
+    "https://apikey.casa/*",
+    "https://ai.chatflowsai.com/*",
+    "https://xingchiapi.com/*",
+    "https://api.xingchiapi.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "多站每日签到助手",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png"
+    }
+  },
+  "icons": {
+    "16": "icons/16.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://ps.air-outer.com/*"],
+      "js": ["site-observer.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://ps.air-outer.com/*"],
+      "js": ["site-bridge.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://apikey.casa/*"],
+      "js": ["apikey-bridge.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://ai.chatflowsai.com/*"],
+      "js": ["chatflows-bridge.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://xingchiapi.com/*"],
+      "js": ["xingchi-bridge.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

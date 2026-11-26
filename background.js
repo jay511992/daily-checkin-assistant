@@ -1,0 +1,655 @@
+import {
+  SITE, CANONICAL, APIKEY_SITE, CHATFLOWS_SITE, XINGCHI_SITE, XINGCHI_API, CALLBACK_RULE_ID, AGENTROUTER_QUOTA_PER_UNIT, DEFAULT_SETTINGS, RETRY_DELAY, ATTENTION_DELAY,
+  RUN_TIMEOUT, clock, validateSettings, nextScheduledAt, automaticRunDue, dailyTaskDue,
+  pendingTaskSequence, nextDueTask, shouldContinueSequence, agentrouterBalanceNeedsRetry,
+  callbackRule, validateAuthorization, loginResult, resultForTask, formatBalance, safeName
+} from "./core.js";
+
+const ALARMS = { daily: "daily", heartbeat: "heartbeat", retry: "retry", attention: "attention", timeout: "timeout" };
+let queue = Promise.resolve();
+
+function serial(work) {
+  const result = queue.then(work);
+  queue = result.catch(error => console.error("每日登录任务：", error.message));
+  return result;
+}
+
+async function data() {
+  const stored = await chrome.storage.local.get(["settings", "state", "logs"]);
+  return {
+    settings: validateSettings(stored.settings || {}),
+    state: stored.state || {},
+    logs: stored.logs || []
+  };
+}
+
+async function saveState(state) {
+  await chrome.storage.local.set({ state });
+}
+
+async function log(status, message) {
+  const { logs } = await data();
+  logs.unshift({ at: Date.now(), status, message });
+  await chrome.storage.local.set({ logs: logs.slice(0, 40) });
+}
+
+async function badge(text, color) {
+  await chrome.action.setBadgeText({ text });
+  if (color) await chrome.action.setBadgeBackgroundColor({ color });
+}
+
+async function notify(message) {
+  const { settings } = await data();
+  if (!settings.notify) return;
+  await chrome.notifications.create({
+    type: "basic", iconUrl: "icons/128.png", title: "多站每日签到助手", message
+  }).catch(() => {});
+}
+
+async function clearRunResources() {
+  await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [CALLBACK_RULE_ID] });
+  await chrome.alarms.clear(ALARMS.attention);
+  await chrome.alarms.clear(ALARMS.timeout);
+}
+
+async function schedule() {
+  const { settings, state } = await data();
+  if (!(await chrome.alarms.get(ALARMS.heartbeat))) {
+    await chrome.alarms.create(ALARMS.heartbeat, { periodInMinutes: 15 });
+  }
+  await chrome.alarms.clear(ALARMS.daily);
+  await chrome.alarms.clear(ALARMS.retry);
+  if (!settings.enabled && !settings.apikeyEnabled && !settings.chatflowsEnabled && !settings.xingchiEnabled) return;
+  const nextAgentrouter = settings.enabled ? nextScheduledAt(settings) : Infinity;
+  const nextApikey = settings.apikeyEnabled
+    ? nextScheduledAt({ time: settings.apikeyTime, timeZone: "Asia/Shanghai" }) : Infinity;
+  const nextChatflows = settings.chatflowsEnabled
+    ? nextScheduledAt({ time: settings.chatflowsTime < "12:00" ? "12:00" : settings.chatflowsTime, timeZone: "Asia/Shanghai" }) : Infinity;
+  const nextXingchi = settings.xingchiEnabled
+    ? nextScheduledAt({ time: settings.xingchiTime, timeZone: "Asia/Shanghai" }) : Infinity;
+  const nextAt = Math.min(nextAgentrouter, nextApikey, nextChatflows, nextXingchi);
+  if (Number.isFinite(nextAt)) await chrome.alarms.create(ALARMS.daily, { when: nextAt });
+  const retryAt = Math.min(
+    settings.enabled && state.retryAt > Date.now() ? state.retryAt : Infinity,
+    settings.apikeyEnabled && state.apikeyRetryAt > Date.now() ? state.apikeyRetryAt : Infinity,
+    settings.chatflowsEnabled && state.chatflowsRetryAt > Date.now() ? state.chatflowsRetryAt : Infinity,
+    settings.xingchiEnabled && state.xingchiRetryAt > Date.now() ? state.xingchiRetryAt : Infinity
+  );
+  if (Number.isFinite(retryAt) && !state.run) {
+    await chrome.alarms.create(ALARMS.retry, { when: retryAt });
+  }
+  if (state.run?.task !== "agentrouter" && state.run && !state.run.timeoutSet) {
+    state.run.timeoutSet = true;
+    await saveState(state);
+    await chrome.alarms.create(ALARMS.attention, { when: state.run.startedAt + ATTENTION_DELAY });
+    await chrome.alarms.create(ALARMS.timeout, { when: state.run.startedAt + RUN_TIMEOUT });
+  }
+}
+
+async function finish(result, payload = {}) {
+  const { settings, state } = await data();
+  const run = state.run;
+  if (!run) return;
+  const sequence = shouldContinueSequence(result) ? state.sequence : null;
+  const now = Date.now();
+  const taskTimeZone = run.task === "agentrouter" ? settings.timeZone : "Asia/Shanghai";
+  const day = clock(now, taskTimeZone).day;
+  state.run = null;
+  if (!shouldContinueSequence(result)) state.sequence = null;
+  if (run.task !== "agentrouter") {
+    const prefix = run.task === "apikey" ? "apikey" : run.task === "chatflows" ? "chatflows" : "xingchi";
+    state[`${prefix}LastResult`] = { ...result, at: now, userId: result.userId ?? null };
+    if (["rewarded", "already_checked_in"].includes(result.status)) {
+      state[`${prefix}LastSuccessDay`] = day;
+      state[`${prefix}LastSuccessAt`] = now;
+      state[`${prefix}RetryAt`] = null;
+      state[`${prefix}BlockedDay`] = null;
+    } else {
+      state[`${prefix}RetryAt`] = result.status === "error" ? now + RETRY_DELAY : null;
+      if (["needs_attention", "needs_login", "cancelled"].includes(result.status)) state[`${prefix}BlockedDay`] = day;
+    }
+    if (typeof result.balance === "number" && Number.isFinite(result.balance)) {
+      state[`${prefix}Balance`] = {
+        value: result.balance,
+        delta: typeof result.balanceDelta === "number" && Number.isFinite(result.balanceDelta) ? result.balanceDelta : null,
+        amount: typeof result.amount === "number" && Number.isFinite(result.amount) ? result.amount : null,
+        at: now
+      };
+    }
+    if (run.task === "xingchi" && typeof result.amount === "number" && Number.isFinite(result.amount)) {
+      state.xingchiBalance = { amount: result.amount, at: now };
+    }
+  } else {
+    state.lastResult = { ...result, at: now, username: safeName(payload.username) };
+    if (["rewarded", "logged_in", "unconfirmed"].includes(result.status)) {
+      state.lastLoginDay = day;
+      state.lastLoginAt = now;
+      state.lastUsername = safeName(payload.username);
+      state.retryAt = null;
+      state.blockedDay = null;
+      state.pendingTabId = null;
+      // A valid result closes a previous interrupted retry; a confirmed reward
+      // ends the day, while the no-reward result can run again on the next day.
+      if (state.attemptDay !== day) state.automaticAttempts = 0;
+      state.attemptDay = day;
+      if (result.status === "rewarded") state.lastRewardAt = now;
+      if (state.agentrouterBalance?.userId !== payload.userId) state.agentrouterBalance = null;
+      const balance = formatBalance(payload.quota, AGENTROUTER_QUOTA_PER_UNIT, true);
+      if (!balance) {
+        state.agentrouterBalanceErrorAt = now;
+        state.agentrouterBalanceErrorDay = day;
+        state.retryAt = state.automaticAttempts < 3 ? now + RETRY_DELAY : null;
+        result.message += "；余额读取失败，将稍后重试";
+      } else {
+        const previous = state.agentrouterBalance?.raw;
+        const delta = typeof previous !== "number" ? null : formatBalance(
+          payload.quota - previous, AGENTROUTER_QUOTA_PER_UNIT, true
+        );
+        state.agentrouterBalance = {
+          userId: payload.userId,
+          raw: payload.quota,
+          label: balance.label,
+          deltaLabel: delta?.label || null,
+          at: now
+        };
+        state.agentrouterBalanceErrorAt = null;
+        state.agentrouterBalanceErrorDay = null;
+      }
+    } else {
+      state.retryAt = result.status === "error" && (!run.automatic || state.automaticAttempts < 3)
+        ? now + RETRY_DELAY : null;
+      if (["needs_attention", "cancelled"].includes(result.status)) state.blockedDay = day;
+      state.pendingTabId = run.tabId;
+    }
+  }
+  const closingTabId = run.tabId;
+  await saveState(state);
+  await clearRunResources();
+  await log(result.status, result.message);
+  await badge(result.status === "rewarded" ? "✓" : result.status === "logged_in" ? "OK" : "!",
+    ["rewarded", "logged_in", "already_checked_in"].includes(result.status) ? "#16836a" : "#b77714");
+  await schedule();
+  await notify(result.message);
+  if (["rewarded", "logged_in", "already_checked_in"].includes(result.status) && settings.autoClose) {
+    await chrome.tabs.remove(closingTabId).catch(() => {});
+  }
+  if (!shouldContinueSequence(result)) return;
+  if (sequence) {
+    await startSequenceNext();
+    return;
+  }
+  await processDueTasks();
+}
+
+async function attention() {
+  const { state } = await data();
+  if (!state.run || state.run.attentionShown) return;
+  state.run.attentionShown = true;
+  await saveState(state);
+  await badge("!", "#b77714");
+  const task = state.run.task;
+  const message = task === "apikey"
+    ? "apikey.casa 签到尚未完成，请打开任务页面检查邮箱登录、人机验证或账号安全提示"
+    : task === "chatflows"
+      ? "ChatflowsAI 签到尚未完成，请打开任务页面完成登录或检查账号状态"
+      : task === "xingchi" ? "星驰 API 签到尚未完成，请在打开的页面登录或检查账号状态"
+      : "Agent Router 登录仍未完成，请检查 GitHub 登录、授权或网络";
+  await log("needs_attention", message);
+  await notify(message);
+}
+
+async function startRun(manual, force = false) {
+  const { settings, state } = await data();
+  if (state.run) {
+    if (manual) await focusTask();
+    return { started: false, message: "已有登录任务正在运行" };
+  }
+  if (manual && state.lastLoginDay === clock(Date.now(), settings.timeZone).day &&
+      !agentrouterBalanceNeedsRetry(state, clock(Date.now(), settings.timeZone).day)) {
+    return { started: false, message: "Agent Router 今天已处理，跳过本次登录" };
+  }
+  if (!(manual || force) && !automaticRunDue(settings, state)) return { started: false };
+  const now = Date.now();
+  const day = clock(now, settings.timeZone).day;
+  if (state.attemptDay !== day) {
+    state.attemptDay = day;
+    state.automaticAttempts = 0;
+  }
+  if (force || !manual) state.automaticAttempts = (state.automaticAttempts || 0) + 1;
+  state.lastAttemptAt = now;
+  state.retryAt = null;
+  state.pendingTabId = null;
+  state.run = { id: crypto.randomUUID(), tabId: null, startedAt: now, stage: "opening", task: "agentrouter", manual, automatic: force || !manual };
+  await saveState(state);
+  await clearRunResources();
+  await badge("…", "#3566df");
+  await log("running", `${manual ? "手动" : "定时"}开始 GitHub 登录`);
+  try {
+    const tab = await chrome.tabs.create({ url: `${SITE}/login`, active: manual });
+    state.run.tabId = tab.id;
+    await saveState(state);
+    await chrome.alarms.create(ALARMS.attention, { when: now + ATTENTION_DELAY });
+    await chrome.alarms.create(ALARMS.timeout, { when: now + RUN_TIMEOUT });
+    return { started: true };
+  } catch {
+    await finish({ status: "error", message: "无法创建任务页面，稍后会重试" });
+    return { started: false, message: "无法创建任务页面" };
+  }
+}
+
+async function startApikeyTask(manual, force = false) {
+  const { settings, state } = await data();
+  if (state.run) {
+    if (manual) await focusTask();
+    return { started: false, message: "已有每日任务正在运行" };
+  }
+  if (manual && state.apikeyLastSuccessDay === clock(Date.now(), "Asia/Shanghai").day) {
+    return { started: false, message: "apikey.casa 今天已签到，跳过本次签到" };
+  }
+  if (!manual && !force && !dailyTaskDue(settings, state, "apikey")) return { started: false };
+  const now = Date.now();
+  const day = clock(now, "Asia/Shanghai").day;
+  if (state.apikeyAttemptDay !== day) { state.apikeyAttemptDay = day; state.apikeyAutomaticAttempts = 0; }
+  if (force || !manual) state.apikeyAutomaticAttempts = (state.apikeyAutomaticAttempts || 0) + 1;
+  state.apikeyRetryAt = null;
+  state.apikeyBlockedDay = null;
+  state.pendingTabId = null;
+  state.run = { id: crypto.randomUUID(), tabId: null, startedAt: now, stage: "apikey", task: "apikey", manual, automatic: force || !manual, timeoutSet: false };
+  await saveState(state);
+  await clearRunResources();
+  await badge("…", "#3566df");
+  await log("apikey_running", `${manual ? "手动" : "定时"}开始 apikey.casa 签到`);
+  try {
+    const tab = await chrome.tabs.create({ url: `${APIKEY_SITE}/redeem`, active: manual });
+    state.run.tabId = tab.id;
+    state.run.timeoutSet = true;
+    await saveState(state);
+    await chrome.alarms.create(ALARMS.attention, { when: now + ATTENTION_DELAY });
+    await chrome.alarms.create(ALARMS.timeout, { when: now + RUN_TIMEOUT });
+    return { started: true };
+  } catch {
+    await finish({ status: "error", message: "无法打开 apikey.casa 签到页面，请稍后重试" });
+    return { started: false, message: "无法打开 apikey.casa 签到页面" };
+  }
+}
+
+async function startChatflowsTask(manual, force = false) {
+  const { settings, state } = await data();
+  if (state.run) {
+    if (manual) await focusTask();
+    return { started: false, message: "已有每日任务正在运行" };
+  }
+  if (clock(Date.now(), "Asia/Shanghai").minutes < 12 * 60) {
+    return { started: false, message: "ChatflowsAI 每天北京时间 12:00 后才会签到，当前已跳过该站" };
+  }
+  if (manual && state.chatflowsLastSuccessDay === clock(Date.now(), "Asia/Shanghai").day) {
+    return { started: false, message: "ChatflowsAI 今天已签到，跳过本次签到" };
+  }
+  if (!manual && !force && !dailyTaskDue(settings, state, "chatflows")) return { started: false };
+  const now = Date.now();
+  const day = clock(now, "Asia/Shanghai").day;
+  if (state.chatflowsAttemptDay !== day) { state.chatflowsAttemptDay = day; state.chatflowsAutomaticAttempts = 0; }
+  if (force || !manual) state.chatflowsAutomaticAttempts = (state.chatflowsAutomaticAttempts || 0) + 1;
+  state.chatflowsRetryAt = null;
+  state.chatflowsBlockedDay = null;
+  state.pendingTabId = null;
+  state.run = { id: crypto.randomUUID(), tabId: null, startedAt: now, stage: "chatflows", task: "chatflows", manual, automatic: force || !manual, timeoutSet: false };
+  await saveState(state);
+  await clearRunResources();
+  await badge("…", "#3566df");
+  await log("chatflows_running", `${manual ? "手动" : "定时"}开始 ChatflowsAI 签到`);
+  try {
+    const tab = await chrome.tabs.create({ url: `${CHATFLOWS_SITE}/checkin/`, active: manual });
+    state.run.tabId = tab.id;
+    state.run.timeoutSet = true;
+    await saveState(state);
+    await chrome.alarms.create(ALARMS.attention, { when: now + ATTENTION_DELAY });
+    await chrome.alarms.create(ALARMS.timeout, { when: now + RUN_TIMEOUT });
+    return { started: true };
+  } catch {
+    await finish({ status: "error", message: "无法打开 ChatflowsAI 签到页面，请稍后重试" });
+    return { started: false, message: "无法打开 ChatflowsAI 签到页面" };
+  }
+}
+
+async function startXingchiTask(manual, force = false) {
+  const { settings, state } = await data();
+  if (state.run) {
+    if (manual) await focusTask();
+    return { started: false, message: "已有每日任务正在运行" };
+  }
+  if (manual && state.xingchiLastSuccessDay === clock(Date.now(), "Asia/Shanghai").day) {
+    return { started: false, message: "星驰 API 今天已签到，跳过本次签到" };
+  }
+  if (!manual && !force && !dailyTaskDue(settings, state, "xingchi")) return { started: false };
+  const now = Date.now();
+  const day = clock(now, "Asia/Shanghai").day;
+  if (state.xingchiAttemptDay !== day) { state.xingchiAttemptDay = day; state.xingchiAutomaticAttempts = 0; }
+  if (force || !manual) state.xingchiAutomaticAttempts = (state.xingchiAutomaticAttempts || 0) + 1;
+  state.xingchiRetryAt = null;
+  state.xingchiBlockedDay = null;
+  state.pendingTabId = null;
+  state.run = { id: crypto.randomUUID(), tabId: null, startedAt: now, stage: "xingchi", task: "xingchi", manual, automatic: force || !manual, timeoutSet: false };
+  await saveState(state);
+  await clearRunResources();
+  await badge("…", "#3566df");
+  await log("xingchi_running", `${manual ? "手动" : "定时"}开始星驰 API 签到`);
+  try {
+    const tab = await chrome.tabs.create({ url: `${XINGCHI_SITE}/dashboard`, active: manual });
+    state.run.tabId = tab.id;
+    state.run.timeoutSet = true;
+    await saveState(state);
+    await chrome.alarms.create(ALARMS.attention, { when: now + ATTENTION_DELAY });
+    await chrome.alarms.create(ALARMS.timeout, { when: now + RUN_TIMEOUT });
+    return { started: true };
+  } catch {
+    await finish({ status: "error", message: "无法打开星驰 API 仪表盘，请稍后重试" });
+    return { started: false, message: "无法打开星驰 API 仪表盘" };
+  }
+}
+
+async function focusTask() {
+  const { state } = await data();
+  const tabId = state.run?.tabId ?? state.pendingTabId;
+  if (typeof tabId !== "number") return { found: false };
+  try {
+    const tab = await chrome.tabs.update(tabId, { active: true });
+    await chrome.windows.update(tab.windowId, { focused: true });
+    return { found: true };
+  } catch {
+    return { found: false };
+  }
+}
+
+function isTaskSender(sender, run) {
+  if (!run || sender.tab?.id !== run.tabId || sender.frameId !== 0) return false;
+  const expectedOrigins = run.task === "apikey" ? [APIKEY_SITE]
+    : run.task === "chatflows" ? [CHATFLOWS_SITE]
+      : run.task === "xingchi" ? [XINGCHI_SITE, XINGCHI_API] : [SITE];
+  try { return expectedOrigins.includes(new URL(sender.url).origin); } catch { return false; }
+}
+
+async function startSequenceNext() {
+  const { settings, state } = await data();
+  const sequence = state.sequence;
+  if (!sequence || state.run) return { started: false };
+  const remaining = [...sequence.tasks];
+  while (remaining.length) {
+    const task = remaining.shift();
+    if (task === "agentrouter" && state.lastLoginDay === clock(Date.now(), settings.timeZone).day &&
+        !agentrouterBalanceNeedsRetry(state, clock(Date.now(), settings.timeZone).day)) continue;
+    if (task === "apikey" && state.apikeyLastSuccessDay === clock(Date.now(), "Asia/Shanghai").day) continue;
+    if (task === "chatflows" && state.chatflowsLastSuccessDay === clock(Date.now(), "Asia/Shanghai").day) continue;
+    if (task === "xingchi" && ((!sequence.manual && !settings.xingchiEnabled) ||
+        state.xingchiLastSuccessDay === clock(Date.now(), "Asia/Shanghai").day)) continue;
+    state.sequence = {
+      ...sequence,
+      tasks: remaining,
+      current: task,
+      currentStep: sequence.total - remaining.length
+    };
+    await saveState(state);
+    if (task === "agentrouter") return startRun(sequence.manual);
+    if (task === "apikey") return startApikeyTask(sequence.manual);
+    if (task === "chatflows") return startChatflowsTask(sequence.manual);
+    return startXingchiTask(sequence.manual);
+  }
+  state.sequence = null;
+  await saveState(state);
+  await schedule();
+  return { started: false, message: "本次顺序任务已完成，或剩余站点今天已处理" };
+}
+
+async function startSequence(manual) {
+  const { settings, state } = await data();
+  if (state.run) {
+    if (manual) await focusTask();
+    return { started: false, message: "已有每日任务正在运行" };
+  }
+  const tasks = pendingTaskSequence(settings, state, Date.now(), { manual });
+  if (!tasks.length) return { started: false, message: "今天没有尚未处理的已配置站点" };
+  state.sequence = { manual, tasks, total: tasks.length, startedAt: Date.now() };
+  await saveState(state);
+  return startSequenceNext();
+}
+
+async function processDueTasks() {
+  const { settings, state } = await data();
+  if (state.run) return;
+  if (state.sequence) {
+    await startSequenceNext();
+    return;
+  }
+  const task = nextDueTask(settings, state);
+  if (task === "agentrouter") await startRun(false);
+  else if (task === "apikey") await startApikeyTask(false);
+  else if (task === "chatflows") await startChatflowsTask(false);
+  else if (task === "xingchi") await startXingchiTask(false);
+}
+
+async function prepared(message, sender) {
+  const { state } = await data();
+  if (!isTaskSender(sender, state.run) || message.runId !== state.run.id || state.run.stage !== "opening") return {};
+  if (typeof message.clientId !== "string" || !/^[A-Za-z0-9]{10,80}$/.test(message.clientId)) {
+    throw new Error("站点 GitHub Client ID 无效");
+  }
+  if (typeof message.quotaPerUnit !== "number" || !Number.isFinite(message.quotaPerUnit) || message.quotaPerUnit <= 0 ||
+      typeof message.displayInCurrency !== "boolean") {
+    throw new Error("站点余额显示配置无效");
+  }
+  if (message.canonical && ![SITE, CANONICAL].includes(message.canonical)) {
+    await finish({ status: "needs_attention", message: "站点 OAuth 回调域名已改变，请检查扩展适配" });
+    return {};
+  }
+  const authUrl = validateAuthorization(message.authUrl, message.clientId);
+  await chrome.declarativeNetRequest.updateSessionRules({
+    removeRuleIds: [CALLBACK_RULE_ID], addRules: [callbackRule(state.run.tabId)]
+  });
+  state.run.stage = "oauth";
+  state.quotaPerUnit = message.quotaPerUnit;
+  state.displayInCurrency = message.displayInCurrency;
+  await saveState(state);
+  await chrome.tabs.update(state.run.tabId, { url: authUrl });
+  return { ok: true };
+}
+
+async function recover() {
+  const { state } = await data();
+  if (!state.run) {
+    await clearRunResources();
+    return;
+  }
+  let tabExists = false;
+  try { await chrome.tabs.get(state.run.tabId); tabExists = true; } catch {}
+  if (!tabExists || Date.now() >= state.run.startedAt + RUN_TIMEOUT) {
+    await finish({ status: "needs_attention", message: "上次登录未完成，请手动重试；尚未确认领取积分" });
+    return;
+  }
+  if (state.run.task !== "agentrouter") {
+    await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [CALLBACK_RULE_ID] });
+    await chrome.alarms.create(ALARMS.timeout, { when: state.run.startedAt + RUN_TIMEOUT });
+    await chrome.alarms.create(ALARMS.attention, { when: Math.max(Date.now() + 1000, state.run.startedAt + ATTENTION_DELAY) });
+    return;
+  }
+  if (state.run.stage === "oauth") {
+    await chrome.declarativeNetRequest.updateSessionRules({
+      removeRuleIds: [CALLBACK_RULE_ID], addRules: [callbackRule(state.run.tabId)]
+    });
+  } else {
+    await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [CALLBACK_RULE_ID] });
+  }
+  await chrome.alarms.create(ALARMS.timeout, { when: state.run.startedAt + RUN_TIMEOUT });
+  if (!state.run.attentionShown) {
+    await chrome.alarms.create(ALARMS.attention, { when: Math.max(Date.now() + 1000, state.run.startedAt + ATTENTION_DELAY) });
+  }
+}
+
+async function handleMessage(message, sender) {
+  const fromPopup = !sender.tab && sender.id === chrome.runtime.id && sender.url === chrome.runtime.getURL("popup.html");
+  if (fromPopup) {
+    if (message.type === "SNAPSHOT") {
+      const result = await data();
+      const nextAt = [
+        result.settings.enabled ? nextScheduledAt(result.settings) : Infinity,
+        result.settings.apikeyEnabled ? nextScheduledAt({ time: result.settings.apikeyTime, timeZone: "Asia/Shanghai" }) : Infinity,
+        result.settings.chatflowsEnabled ? nextScheduledAt({
+          time: result.settings.chatflowsTime < "12:00" ? "12:00" : result.settings.chatflowsTime,
+          timeZone: "Asia/Shanghai"
+        }) : Infinity,
+        result.settings.xingchiEnabled ? nextScheduledAt({ time: result.settings.xingchiTime, timeZone: "Asia/Shanghai" }) : Infinity
+      ];
+      return { ...result, nextAt: Math.min(...nextAt.filter(Number.isFinite)) || null };
+    }
+    if (message.type === "SAVE_SETTINGS") {
+      const settings = validateSettings(message.settings || {});
+      await chrome.storage.local.set({ settings });
+      await schedule();
+      return { ok: true };
+    }
+    if (message.type === "RUN_NOW") return startSequence(true);
+    if (message.type === "FOCUS_TASK") return focusTask();
+    if (message.type === "CANCEL") {
+      const { state } = await data();
+      if (state.run) await finish({ status: "cancelled", message: "已停止本次任务，任务页面保留供查看" });
+      return { ok: true };
+    }
+    if (message.type === "CLEAR_LOGS") {
+      await chrome.storage.local.set({ logs: [] });
+      return { ok: true };
+    }
+    return {};
+  }
+  const { state } = await data();
+  if (!isTaskSender(sender, state.run)) return {};
+  if (message.type === "APIKEY_TASK_CONTEXT" && state.run.task === "apikey") return { runId: state.run.id };
+  if (message.type === "CHATFLOWS_TASK_CONTEXT" && state.run.task === "chatflows") return { runId: state.run.id };
+  if (message.type === "XINGCHI_TASK_CONTEXT" && state.run.task === "xingchi") return { runId: state.run.id };
+  if (state.run.task === "agentrouter" &&
+      !["AGENTROUTER_BALANCE", "TASK_CONTEXT", "PREPARED", "PREPARE_FAILED", "OAUTH_RESULT"].includes(message.type)) return {};
+  if (state.run.task === "apikey" && !["APIKEY_TASK_CONTEXT", "APIKEY_RESULT"].includes(message.type)) return {};
+  if (state.run.task === "chatflows" && !["CHATFLOWS_TASK_CONTEXT", "CHATFLOWS_RESULT"].includes(message.type)) return {};
+  if (state.run.task === "xingchi" && !["XINGCHI_TASK_CONTEXT", "XINGCHI_API_REQUEST", "XINGCHI_RESULT"].includes(message.type)) return {};
+  if (message.type === "XINGCHI_API_REQUEST" && state.run.task === "xingchi" && message.runId === state.run.id) {
+    if (!/^(GET|POST)$/.test(message.method) || typeof message.token !== "string" ||
+        message.token.length < 20 || message.token.length > 8192 ||
+        (message.path !== "/user/checkin")) return { error: "星驰 API 请求参数无效" };
+    try {
+      const query = message.method === "GET" ? `?timezone=${encodeURIComponent(new Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai")}` : "";
+      const response = await fetch(`${XINGCHI_API}/api/v1${message.path}${query}`, {
+        method: message.method,
+        credentials: "include",
+        cache: "no-store",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${message.token}`,
+          "X-User-UI-Request": "1"
+        },
+        signal: AbortSignal.timeout(25000)
+      });
+      const body = await response.json().catch(() => null);
+      return { httpStatus: response.status, ok: response.ok, body };
+    } catch {
+      return { error: "无法连接星驰 API，请检查网络或接口服务" };
+    }
+  }
+  if (message.type === "APIKEY_RESULT" && state.run.task === "apikey" && message.runId === state.run.id) {
+    const mapped = resultForTask("apikey", message.result || {});
+    const result = message.result || {};
+    await finish(mapped, result);
+    return { ok: true };
+  }
+  if (message.type === "CHATFLOWS_RESULT" && state.run.task === "chatflows" && message.runId === state.run.id) {
+    const mapped = resultForTask("chatflows", message.result || {});
+    const result = message.result || {};
+    await finish(mapped, result);
+    return { ok: true };
+  }
+  if (message.type === "XINGCHI_RESULT" && state.run.task === "xingchi" && message.runId === state.run.id) {
+    const mapped = resultForTask("xingchi", message.result || {});
+    const result = message.result || {};
+    await finish(mapped, result);
+    return { ok: true };
+  }
+  if (message.type === "TASK_CONTEXT") {
+    return { runId: state.run.id, prepare: state.run.stage === "opening" };
+  }
+  if (message.type === "PREPARED") return prepared(message, sender);
+  if (message.type === "PREPARE_FAILED" && message.runId === state.run.id && state.run.stage === "opening") {
+    await finish({ status: "error", message: "无法读取站点登录配置或获取 OAuth 状态，请检查网络或站点服务" });
+    return {};
+  }
+  if (message.type === "OAUTH_RESULT" && message.runId === state.run.id && state.run.stage === "oauth") {
+    await finish(loginResult(message.result), message.result);
+    return { ok: true };
+  }
+  return {};
+}
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  serial(() => handleMessage(message, sender)).then(sendResponse).catch(() => {
+    sendResponse({ error: "操作未完成，请重试或查看扩展后台错误" });
+  });
+  return true;
+});
+
+chrome.alarms.onAlarm.addListener(alarm => {
+  serial(async () => {
+    if (alarm.name === ALARMS.attention) return attention();
+    if (alarm.name === ALARMS.timeout) {
+      const { state } = await data();
+      const message = state.run?.task === "apikey"
+        ? "apikey.casa 等待签到页面响应超时；尚未确认奖励，请打开任务页面检查后重试"
+        : state.run?.task === "chatflows"
+          ? "ChatflowsAI 等待签到页面响应超时；尚未确认奖励，请打开任务页面检查后重试"
+          : state.run?.task === "xingchi"
+            ? "星驰 API 等待签到页面响应超时；尚未确认奖励，请打开任务页面检查后重试"
+          : "Agent Router 等待登录超时；尚未确认领取积分，请检查 GitHub 登录后重试";
+      return finish({ status: "needs_attention", message });
+    }
+    if ([ALARMS.daily, ALARMS.heartbeat, ALARMS.retry].includes(alarm.name)) {
+      await processDueTasks();
+      await schedule();
+    }
+  });
+});
+
+chrome.tabs.onRemoved.addListener(tabId => {
+  serial(async () => {
+    const { state } = await data();
+    if (state.run?.tabId === tabId) {
+      if (!state.run.tabId) return;
+      const message = state.run.task === "apikey"
+        ? "apikey.casa 任务页面已关闭，尚未确认签到；可点击“立即执行”重试"
+        : state.run.task === "chatflows"
+          ? "ChatflowsAI 任务页面已关闭，尚未确认签到；可点击“立即执行”重试"
+          : state.run.task === "xingchi"
+            ? "星驰 API 任务页面已关闭，尚未确认签到；可点击“立即执行”重试"
+          : "任务页面已关闭，尚未确认领取积分；可点击“立即执行”重试";
+      await finish({ status: "needs_attention", message });
+    } else if (state.pendingTabId === tabId) {
+      state.pendingTabId = null;
+      await saveState(state);
+    }
+  });
+});
+
+chrome.notifications.onClicked.addListener(() => { serial(focusTask); });
+
+chrome.runtime.onInstalled.addListener(() => {
+  serial(async () => {
+    const { settings } = await data();
+    await chrome.storage.local.set({ settings });
+    await recover();
+    await schedule();
+    await processDueTasks();
+  });
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  serial(async () => {
+    await recover();
+    await schedule();
+    await processDueTasks();
+  });
+});

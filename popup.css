@@ -1,0 +1,50 @@
+:root { color-scheme: light dark; font-family: "Segoe UI", "Microsoft YaHei", sans-serif; color: #25304a; background: #f6f8fc; font-size: 13px; }
+* { box-sizing: border-box; }
+body { width: 410px; margin: 0; }
+header { display: flex; align-items: center; gap: 12px; padding: 22px 22px 18px; }
+header h1 { font-size: 17px; margin: 0 0 4px; letter-spacing: -.3px; }
+.site-links { display: flex; flex-wrap: wrap; gap: 0 10px; }
+.site-links a { color: #365baf; font-size: 12px; line-height: 24px; white-space: nowrap; text-underline-offset: 3px; }
+.site-links a:hover { text-decoration-thickness: 2px; }
+.site-links a:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+main { padding: 0 22px 18px; }
+.status { background: #fff; border: 1px solid #e1e7f1; border-radius: 14px; padding: 17px; }
+.status-top { display: flex; align-items: center; justify-content: space-between; font-weight: 650; font-size: 14px; }
+#status-dot { width: 8px; height: 8px; border-radius: 50%; background: #9aa6bd; }
+#status-message { line-height: 1.7; color: #626e86; margin: 10px 0; }
+.meta { font-size: 11px; color: #7e8aa1; line-height: 1.8; }
+.divider { height: 1px; background: #e5eaf2; margin: 11px 0; }
+#apikey-status-message, #chatflows-status-message { line-height: 1.7; color: #626e86; margin: 8px 0; }
+.actions { display: flex; gap: 8px; margin: 14px 0 18px; }
+button { font: inherit; cursor: pointer; border: 1px solid #dce3f0; border-radius: 8px; background: #fff; color: inherit; padding: 9px 12px; }
+button:hover { filter: brightness(.96); }
+button:disabled { cursor: wait; opacity: .6; }
+button.primary { background: #3566df; color: #fff; border-color: #3566df; flex: 1; font-weight: 600; }
+.text-button { border: 0; background: transparent; padding: 6px 0 6px 8px; color: #78849a; font-size: 12px; }
+.settings { padding: 0 2px; }
+.toggle-row { display: flex; align-items: center; justify-content: space-between; font-weight: 600; margin: 5px 0 17px; }
+input[type="checkbox"] { accent-color: #3566df; width: 16px; height: 16px; margin: 0; cursor: pointer; }
+.time-row { display: flex; gap: 12px; }
+.time-row label { display: flex; flex: 1; flex-direction: column; gap: 7px; color: #69758d; font-size: 12px; }
+input[type="time"], select { width: 100%; height: 35px; border: 1px solid #dce3f0; border-radius: 7px; background: #fff; color: #25304a; font: inherit; padding: 5px 9px; }
+.security-note { font-size: 10px; color: #8792a7; line-height: 1.6; margin: 7px 0 10px; }
+.next { margin: 10px 0 17px; font-size: 11px; line-height: 1.6; color: #78849a; }
+.check-row { display: flex; gap: 9px; align-items: center; margin: 11px 0; color: #626e86; font-size: 12px; }
+.save { width: 100%; margin-top: 7px; background: #edf1fa; border-color: transparent; color: #365baf; }
+#feedback { min-height: 16px; font-size: 11px; color: #3566df; margin: 7px 0; }
+details { border-top: 1px solid #e1e7f1; padding-top: 13px; }
+summary { cursor: pointer; color: #69758d; }
+summary button { float: right; padding-top: 0 !important; }
+#logs { list-style: none; padding: 0; max-height: 175px; overflow: auto; }
+#logs li { padding: 9px 0; border-bottom: 1px solid #e8edf5; font-size: 11px; line-height: 1.6; }
+#logs time { display: block; color: #929db0; }
+.note { font-size: 11px; line-height: 1.8; color: #8792a7; margin: 17px 0 0; }
+[hidden] { display: none !important; }
+@media (prefers-color-scheme: dark) {
+  :root { background: #171d2a; color: #e2e8f6; }
+  .site-links a { color: #a4c2ff; }
+  .status, button, input[type="time"], select { background: #202938; border-color: #354157; color: #e2e8f6; }
+  #status-message, #apikey-status-message, #chatflows-status-message, .check-row, .time-row label, summary { color: #adb8cb; }
+  .save { background: #293955; color: #a4c2ff; }
+  details, #logs li, .divider { border-color: #354157; background-color: #354157; }
+}

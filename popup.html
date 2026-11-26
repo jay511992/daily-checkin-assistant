@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>多站每日签到助手</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <img src="icons/48.png" width="38" height="38" alt="">
+    <div>
+      <h1>每日签到助手</h1>
+      <nav class="site-links" aria-label="站点直达（在新标签页打开）">
+        <a href="https://ps.air-outer.com/console" target="_blank" rel="noopener noreferrer" title="在新标签页打开 Agent Router 控制台">Agent Router</a>
+        <a href="https://apikey.casa/redeem" target="_blank" rel="noopener noreferrer" title="在新标签页打开 apikey.casa 签到页">apikey.casa</a>
+        <a href="https://ai.chatflowsai.com/checkin/" target="_blank" rel="noopener noreferrer" title="在新标签页打开 ChatflowsAI 签到页">ChatflowsAI</a>
+        <a href="https://xingchiapi.com/dashboard" target="_blank" rel="noopener noreferrer" title="在新标签页打开星驰 API 仪表盘">星驰 API</a>
+      </nav>
+    </div>
+  </header>
+  <main>
+    <section class="status" aria-live="polite">
+      <div class="status-top"><span id="status-label">正在读取状态</span><span id="status-dot"></span></div>
+      <p id="status-message">连接扩展后台…</p>
+      <div class="meta" id="last-login"></div>
+      <div class="meta" id="last-reward"></div>
+      <div class="meta balance" id="last-balance"></div>
+      <div class="meta" id="balance-change"></div>
+      <div class="divider"></div>
+      <div class="status-top"><span>apikey.casa</span><span id="apikey-status-dot"></span></div>
+      <p id="apikey-status-message">首次执行时请在任务页手动登录</p>
+      <div class="meta" id="apikey-last-balance"></div>
+      <div class="divider"></div>
+      <div class="status-top"><span>ChatflowsAI</span><span id="chatflows-status-dot"></span></div>
+      <p id="chatflows-status-message">首次执行时请在任务页手动登录</p>
+      <div class="meta" id="chatflows-last-balance"></div>
+      <div class="divider"></div>
+      <div class="status-top"><span>星驰 API</span><span id="xingchi-status-dot"></span></div>
+      <p id="xingchi-status-message">首次执行时请先在星驰 API 页面登录</p>
+      <div class="meta" id="xingchi-last-balance"></div>
+    </section>
+    <div class="actions">
+      <button id="run" class="primary" type="button">立即执行</button>
+      <button id="open-task" type="button" hidden>打开任务页面</button>
+      <button id="cancel" class="text-button" type="button" hidden>停止</button>
+    </div>
+    <section class="settings">
+      <label class="toggle-row"><span>Agent Router 每天自动登录</span><input id="enabled" type="checkbox" role="switch"></label>
+      <div class="time-row">
+        <label>执行时间<input id="time" type="time" required></label>
+        <label>时区<select id="time-zone"><option value="Asia/Shanghai">北京时间 UTC+8</option><option value="UTC">UTC</option></select></label>
+      </div>
+      <p class="next" id="next-run"></p>
+      <label class="toggle-row"><span>apikey.casa 每天自动签到</span><input id="apikey-enabled" type="checkbox" role="switch"></label>
+      <div class="time-row">
+        <label>apikey.casa 时间（北京时间）<input id="apikey-time" type="time" required></label>
+      </div>
+      <p class="security-note">首次在 apikey.casa 任务页面手动登录，后续由浏览器复用该站登录状态；扩展不读取或保存密码、Cookie。</p>
+      <label class="toggle-row"><span>ChatflowsAI 每天自动签到</span><input id="chatflows-enabled" type="checkbox" role="switch"></label>
+      <div class="time-row">
+        <label>ChatflowsAI 时间（北京时间，12:00 起）<input id="chatflows-time" type="time" min="12:00" required></label>
+      </div>
+      <p class="security-note">首次请在 ChatflowsAI 页面手动登录，扩展在该站页面内复用登录会话。</p>
+      <label class="toggle-row"><span>星驰 API 每天自动签到</span><input id="xingchi-enabled" type="checkbox" role="switch"></label>
+      <div class="time-row">
+        <label>星驰 API 时间（北京时间）<input id="xingchi-time" type="time" required></label>
+      </div>
+      <p class="security-note">首次请在星驰 API 仪表盘登录；签到前会检查今日状态，只在未签到时提交。</p>
+      <label class="check-row"><input id="auto-close" type="checkbox"><span>完成后关闭任务标签页</span></label>
+      <label class="check-row"><input id="notify" type="checkbox"><span>显示结果与待处理通知</span></label>
+      <button id="save" type="button" class="save">保存设置</button>
+      <p id="feedback" aria-live="polite"></p>
+    </section>
+    <details>
+      <summary>最近记录 <button id="clear-logs" type="button" class="text-button">清空</button></summary>
+      <ol id="logs"></ol>
+    </details>
+    <p class="note">点击“立即执行”后会依次处理 Agent Router、apikey.casa、ChatflowsAI、星驰 API；当天已签到的站点会跳过。首次使用时请在各自打开的页面手动登录或授权。浏览器需保持运行；错过时间会在启动后补执行。</p>
+  </main>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

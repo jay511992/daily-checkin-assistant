@@ -1,0 +1,109 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { SITE, APIKEY_SITE, CHATFLOWS_SITE, XINGCHI_SITE } from "../core.js";
+
+const manifest = JSON.parse(await readFile(new URL("../manifest.json", import.meta.url), "utf8"));
+const popup = await readFile(new URL("../popup.html", import.meta.url), "utf8");
+const apikeyBridge = await readFile(new URL("../apikey-bridge.js", import.meta.url), "utf8");
+const chatflowsBridge = await readFile(new URL("../chatflows-bridge.js", import.meta.url), "utf8");
+const xingchiBridge = await readFile(new URL("../xingchi-bridge.js", import.meta.url), "utf8");
+
+test("Chrome manifest is MV3 with only the target site host permissions", () => {
+  assert.equal(manifest.manifest_version, 3);
+  assert.deepEqual([...manifest.host_permissions].sort(), [
+    "https://agentrouter.org/*", "https://ai.chatflowsai.com/*", "https://api.xingchiapi.com/*", "https://apikey.casa/*",
+    "https://ps.air-outer.com/*", "https://xingchiapi.com/*"
+  ]);
+  assert.ok(manifest.permissions.includes("declarativeNetRequestWithHostAccess"));
+  assert.equal("cookies" in manifest.permissions, false);
+  assert.ok(manifest.background.service_worker.endsWith(".js"));
+  assert.ok(manifest.action.default_popup.endsWith(".html"));
+});
+
+test("page observation and extension bridge only run on the intended site", () => {
+  assert.deepEqual(manifest.content_scripts.map(script => script.matches), [
+    ["https://ps.air-outer.com/*"], ["https://ps.air-outer.com/*"], ["https://apikey.casa/*"],
+    ["https://ai.chatflowsai.com/*"], ["https://xingchiapi.com/*"]
+  ]);
+  assert.equal(manifest.content_scripts[0].world, "MAIN");
+  assert.equal(manifest.content_scripts[2].js[0], "apikey-bridge.js");
+  assert.equal(manifest.content_scripts[3].js[0], "chatflows-bridge.js");
+  assert.equal(manifest.content_scripts[4].js[0], "xingchi-bridge.js");
+});
+
+test("popup exposes one ordered run button without a separate apikey action", () => {
+  assert.match(popup, /id="run"[^>]*>立即执行</);
+  assert.match(popup, /Agent Router、apikey\.casa、ChatflowsAI、星驰 API/);
+  assert.match(popup, /id="chatflows-enabled"/);
+  assert.match(popup, /id="chatflows-time"/);
+  assert.match(popup, /min="12:00"/);
+  assert.doesNotMatch(popup, /apikey-run|APIKEY_RUN_NOW/);
+  assert.doesNotMatch(popup, /chatflows-run|CHATFLOWS_RUN_NOW/);
+  assert.match(popup, /id="xingchi-enabled"/);
+  assert.match(popup, /id="xingchi-time"/);
+  assert.doesNotMatch(popup, /xingchi-run|XINGCHI_RUN_NOW/);
+});
+
+test("popup site names link directly to each user page in a new tab", () => {
+  const links = Object.fromEntries([...popup.matchAll(/<a\b([^>]*)>([^<]+)<\/a>/g)]
+    .map(([, attributes, name]) => [name.trim(), attributes]));
+  for (const [name, url] of Object.entries({
+    "Agent Router": `${SITE}/console`, "apikey.casa": `${APIKEY_SITE}/redeem`,
+    ChatflowsAI: `${CHATFLOWS_SITE}/checkin/`, "星驰 API": `${XINGCHI_SITE}/dashboard`
+  })) {
+    assert.ok(links[name]?.includes(`href="${url}"`), `${name} should link to ${url}`);
+    assert.match(links[name], /\btarget="_blank"/);
+    assert.match(links[name], /\brel="[^"]*\bnoreferrer\b/);
+  }
+});
+
+test("apikey bridge waits for a browser login and never submits stored credentials", () => {
+  assert.match(apikeyBridge, /waitForManualLogin/);
+  assert.match(apikeyBridge, /request\("\/auth\/me"\)/);
+  assert.doesNotMatch(apikeyBridge, /\/auth\/login|password|auth_token.*setItem|MARKER/);
+  assert.equal(manifest.permissions.includes("cookies"), false);
+  assert.doesNotMatch(popup, /apikey-email|apikey-password|已保存密码/);
+});
+
+test("ChatflowsAI checks today's status before using the page-local login token", () => {
+  assert.match(chatflowsBridge, /localStorage\.getItem\("auth_token"\)/);
+  assert.match(chatflowsBridge, /request\("\/api\/checkin\/status"\)/);
+  assert.match(chatflowsBridge, /request\("\/api\/checkin", "POST"\)/);
+  assert.match(chatflowsBridge, /can_checkin/);
+  assert.match(chatflowsBridge, /CHATFLOWS_RESULT/);
+  assert.doesNotMatch(chatflowsBridge, /[?&]token=|eyJ[A-Za-z0-9_-]{30,}\./);
+  assert.doesNotMatch(chatflowsBridge, /chrome\.cookies|cookies\.get/);
+});
+
+test("Xingchi checks claimed_today and gates its API call through the task tab", async () => {
+  assert.match(xingchiBridge, /localStorage\.getItem\("auth_token"\)/);
+  assert.match(xingchiBridge, /XINGCHI_API_REQUEST/);
+  assert.match(xingchiBridge, /request\("\/user\/checkin"\)/);
+  assert.match(xingchiBridge, /claimed_today/);
+  assert.match(xingchiBridge, /const \{ ok, body \} = await request\("\/user\/checkin"\)/);
+  assert.match(xingchiBridge, /if \(!ok \|\| !body/);
+  assert.doesNotMatch(xingchiBridge, /if \(!response\.ok/);
+  assert.match(xingchiBridge, /XINGCHI_RESULT/);
+  assert.doesNotMatch(xingchiBridge, /chrome\.cookies|cookies\.get|localStorage\.setItem/);
+  const background = await readFile(new URL("../background.js", import.meta.url), "utf8");
+  assert.match(background, /X-User-UI-Request/);
+  assert.match(background, /message\.path !== "\/user\/checkin"/);
+  assert.match(background, /message\.runId === state\.run\.id/);
+});
+
+test("Agent Router schedules a retry when the balance is unavailable", async () => {
+  const background = await readFile(new URL("../background.js", import.meta.url), "utf8");
+  assert.match(background, /agentrouterBalanceErrorDay = day/);
+  assert.match(background, /余额读取失败，将稍后重试/);
+});
+
+test("background starts the saved queue in its declared order and resumes it after a result", async () => {
+  const background = await readFile(new URL("../background.js", import.meta.url), "utf8");
+  assert.match(background, /if \(task === "agentrouter"\) return startRun\(sequence\.manual\);\s*if \(task === "apikey"\) return startApikeyTask\(sequence\.manual\);\s*if \(task === "chatflows"\) return startChatflowsTask\(sequence\.manual\);\s*return startXingchiTask\(sequence\.manual\);/);
+  assert.match(background, /if \(sequence\)\s*\{\s*await startSequenceNext\(\);/);
+  assert.match(background, /if \(message\.type === "RUN_NOW"\) return startSequence\(true\);/);
+  assert.match(background, /message\.type === "CHATFLOWS_RESULT"/);
+  assert.match(background, /message\.type === "XINGCHI_RESULT"/);
+  assert.match(background, /clock\(Date\.now\(\), "Asia\/Shanghai"\)\.minutes < 12 \* 60/);
+});
