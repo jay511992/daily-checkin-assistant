@@ -4,6 +4,7 @@ import {
   pendingTaskSequence, nextDueTask, shouldContinueSequence, agentrouterBalanceNeedsRetry,
   callbackRule, validateAuthorization, loginResult, resultForTask, formatBalance, safeName
 } from "./core.js";
+import { XINGCHI_TIME_ZONE, XINGCHI_INTERRUPTED, repairXingchiRecovery } from "./xingchi-status.js";
 
 const ALARMS = { daily: "daily", heartbeat: "heartbeat", retry: "retry", attention: "attention", timeout: "timeout" };
 let queue = Promise.resolve();
@@ -104,20 +105,19 @@ async function finish(result, payload = {}) {
       state[`${prefix}LastSuccessAt`] = now;
       state[`${prefix}RetryAt`] = null;
       state[`${prefix}BlockedDay`] = null;
+      if (run.task === "xingchi") state.xingchiBalance = { amount: result.amount ?? null, at: now };
     } else {
-      state[`${prefix}RetryAt`] = result.status === "error" ? now + RETRY_DELAY : null;
+      const interruptedToday = result.status === "interrupted" && Number.isFinite(run.startedAt) && clock(run.startedAt, taskTimeZone).day === day;
+      state[`${prefix}RetryAt`] = result.status === "error" || interruptedToday ? now + RETRY_DELAY : null;
       if (["needs_attention", "needs_login", "cancelled"].includes(result.status)) state[`${prefix}BlockedDay`] = day;
     }
-    if (typeof result.balance === "number" && Number.isFinite(result.balance)) {
+    if (run.task !== "xingchi" && typeof result.balance === "number" && Number.isFinite(result.balance)) {
       state[`${prefix}Balance`] = {
         value: result.balance,
         delta: typeof result.balanceDelta === "number" && Number.isFinite(result.balanceDelta) ? result.balanceDelta : null,
         amount: typeof result.amount === "number" && Number.isFinite(result.amount) ? result.amount : null,
         at: now
       };
-    }
-    if (run.task === "xingchi" && typeof result.amount === "number" && Number.isFinite(result.amount)) {
-      state.xingchiBalance = { amount: result.amount, at: now };
     }
   } else {
     state.lastResult = { ...result, at: now, username: safeName(payload.username) };
@@ -455,6 +455,7 @@ async function prepared(message, sender) {
 
 async function recover() {
   const { state } = await data();
+  if (repairXingchiRecovery(state)) await saveState(state);
   if (!state.run) {
     await clearRunResources();
     return;
@@ -462,7 +463,8 @@ async function recover() {
   let tabExists = false;
   try { await chrome.tabs.get(state.run.tabId); tabExists = true; } catch {}
   if (!tabExists || Date.now() >= state.run.startedAt + RUN_TIMEOUT) {
-    await finish({ status: "needs_attention", message: "上次登录未完成，请手动重试；尚未确认领取积分" });
+    await finish(state.run.task === "xingchi" ? XINGCHI_INTERRUPTED
+      : { status: "needs_attention", message: "上次登录未完成，请手动重试；尚未确认领取积分" });
     return;
   }
   if (state.run.task !== "agentrouter") {
@@ -534,7 +536,7 @@ async function handleMessage(message, sender) {
         message.token.length < 20 || message.token.length > 8192 ||
         (message.path !== "/user/checkin")) return { error: "星驰 API 请求参数无效" };
     try {
-      const query = message.method === "GET" ? `?timezone=${encodeURIComponent(new Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai")}` : "";
+      const query = message.method === "GET" ? `?timezone=${encodeURIComponent(XINGCHI_TIME_ZONE)}` : "";
       const response = await fetch(`${XINGCHI_API}/api/v1${message.path}${query}`, {
         method: message.method,
         credentials: "include",
@@ -598,12 +600,14 @@ chrome.alarms.onAlarm.addListener(alarm => {
     if (alarm.name === ALARMS.attention) return attention();
     if (alarm.name === ALARMS.timeout) {
       const { state } = await data();
+      if (!state.run) return;
+      const deadline = state.run.startedAt + RUN_TIMEOUT;
+      if (Date.now() < deadline) return chrome.alarms.create(ALARMS.timeout, { when: deadline });
+      if (state.run.task === "xingchi") return finish(XINGCHI_INTERRUPTED);
       const message = state.run?.task === "apikey"
         ? "apikey.casa 等待签到页面响应超时；尚未确认奖励，请打开任务页面检查后重试"
         : state.run?.task === "chatflows"
           ? "ChatflowsAI 等待签到页面响应超时；尚未确认奖励，请打开任务页面检查后重试"
-          : state.run?.task === "xingchi"
-            ? "星驰 API 等待签到页面响应超时；尚未确认奖励，请打开任务页面检查后重试"
           : "Agent Router 等待登录超时；尚未确认领取积分，请检查 GitHub 登录后重试";
       return finish({ status: "needs_attention", message });
     }
@@ -614,11 +618,12 @@ chrome.alarms.onAlarm.addListener(alarm => {
   });
 });
 
-chrome.tabs.onRemoved.addListener(tabId => {
+chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
   serial(async () => {
     const { state } = await data();
     if (state.run?.tabId === tabId) {
       if (!state.run.tabId) return;
+      if (state.run.task === "xingchi" && removeInfo.isWindowClosing) return finish(XINGCHI_INTERRUPTED);
       const message = state.run.task === "apikey"
         ? "apikey.casa 任务页面已关闭，尚未确认签到；可点击“立即执行”重试"
         : state.run.task === "chatflows"

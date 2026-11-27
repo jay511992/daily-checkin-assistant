@@ -31,19 +31,23 @@
     return { httpStatus: response?.httpStatus, ok: response?.ok, body };
   }
 
+  function amountOrNull(value) {
+    if (typeof value !== "number" && !(typeof value === "string" && value.trim())) return null;
+    const amount = Number(value);
+    return Number.isFinite(amount) && amount >= 0 ? amount : null;
+  }
+
   async function getStatus() {
     const { ok, body } = await request("/user/checkin");
     if (!ok || !body || typeof body !== "object" || typeof body.enabled !== "boolean" ||
         typeof body.claimed_today !== "boolean") {
       throw new Error(typeof body?.message === "string" ? body.message.slice(0, 160) : "读取星驰 API 签到状态失败");
     }
-    const amount = Number(body.amount);
     return {
       enabled: body.enabled,
       claimedToday: body.claimed_today,
-      amount: Number.isFinite(amount) && amount >= 0 ? amount : null,
-      totalAmount: Number.isFinite(Number(body.total_amount)) && Number(body.total_amount) >= 0 ? Number(body.total_amount) : null,
-      totalCount: Number.isFinite(Number(body.total_count)) && Number(body.total_count) >= 0 ? Number(body.total_count) : null
+      amount: amountOrNull(body.amount),
+      totalAmount: amountOrNull(body.total_amount)
     };
   }
 
@@ -52,10 +56,6 @@
     busy = true;
     try {
       const initial = await getStatus();
-      if (!initial.enabled) {
-        finish("error", "星驰 API 当前未开放每日签到");
-        return;
-      }
       if (initial.claimedToday) {
         finish("already_checked_in", `星驰 API 今天已签到${initial.totalAmount === null ? "" : `，累计领取 ${initial.totalAmount} 额度`}`, {
           amount: initial.amount,
@@ -63,18 +63,21 @@
         });
         return;
       }
+      if (!initial.enabled) {
+        finish("error", "星驰 API 当前未开放每日签到");
+        return;
+      }
 
       const { ok, httpStatus, body } = await request("/user/checkin", "POST");
+      if ((ok || httpStatus === 409) && (body?.reason === "CHECKIN_ALREADY_CLAIMED" || body?.code === "CHECKIN_ALREADY_CLAIMED")) {
+        finish("already_checked_in", "星驰 API 今天已签到");
+        return;
+      }
       if (!ok || !body || typeof body !== "object") {
         throw new Error(typeof body?.message === "string" ? body.message.slice(0, 160) : `签到请求失败 (${httpStatus})`);
       }
-      if (body.reason === "CHECKIN_ALREADY_CLAIMED" || body.code === "CHECKIN_ALREADY_CLAIMED") {
-        finish("already_checked_in", "星驰 API 今天已签到", { amount: initial.amount });
-        return;
-      }
       if (body.status && typeof body.status === "object" && body.status.claimed_today === true) {
-        const amount = Number(body.amount);
-        const reward = Number.isFinite(amount) && amount >= 0 ? amount : initial.amount;
+        const reward = amountOrNull(body.amount);
         finish("rewarded", `星驰 API 签到成功${reward === null ? "" : `，领取 +${reward} 额度`}`, {
           amount: reward,
           balance: null

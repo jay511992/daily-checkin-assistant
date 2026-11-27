@@ -1,6 +1,10 @@
+import { nextScheduledAt } from "./core.js";
+import { XINGCHI_TIME_ZONE, xingchiDisplay } from "./xingchi-status.js";
+
 const $ = id => document.getElementById(id);
 let snapshot = null;
 let dirty = false;
+let xingchiDayTimer;
 const labels = {
   rewarded: "积分已到账", logged_in: "已完成登录", unconfirmed: "领取结果待确认",
   error: "执行失败", needs_attention: "需要处理", cancelled: "任务已停止"
@@ -11,9 +15,6 @@ const apikeyLabels = { rewarded: "apikey.casa 签到成功", already_checked_in:
 const chatflowsLabels = { rewarded: "ChatflowsAI 签到成功", already_checked_in: "ChatflowsAI 今日已签到",
   needs_login: "需要在 ChatflowsAI 页面手动登录", error: "ChatflowsAI 签到未完成",
   needs_attention: "ChatflowsAI 需要处理", cancelled: "ChatflowsAI 任务已停止" };
-const xingchiLabels = { rewarded: "星驰 API 签到成功", already_checked_in: "星驰 API 今日已签到",
-  needs_login: "需要在星驰 API 页面登录", error: "星驰 API 签到未完成",
-  needs_attention: "星驰 API 需要处理", cancelled: "星驰 API 任务已停止" };
 
 async function request(message) {
   const response = await chrome.runtime.sendMessage(message);
@@ -27,6 +28,17 @@ function dateTime(value, timeZone = snapshot?.settings.timeZone || "Asia/Shangha
     timeZone, month: "2-digit", day: "2-digit",
     hour: "2-digit", minute: "2-digit", hourCycle: "h23"
   }).format(new Date(value));
+}
+
+function renderXingchi() {
+  const now = Date.now();
+  const { message, color, rewardText, rewardAt } = xingchiDisplay(snapshot.state, now);
+  $("xingchi-status-message").textContent = message;
+  $("xingchi-status-dot").style.background = color;
+  $("xingchi-last-balance").textContent = rewardAt ? `${rewardText} · ${dateTime(rewardAt, XINGCHI_TIME_ZONE)}` : rewardText;
+  clearTimeout(xingchiDayTimer);
+  const midnight = nextScheduledAt({ time: "00:00", timeZone: XINGCHI_TIME_ZONE }, now);
+  xingchiDayTimer = setTimeout(renderXingchi, midnight - now);
 }
 
 async function render() {
@@ -83,16 +95,7 @@ async function render() {
   $("chatflows-last-balance").textContent = chatflowsBalance
     ? `ChatflowsAI 余额：${chatflowsBalance.value.toFixed(2)} 额度 · ${dateTime(chatflowsBalance.at, "Asia/Shanghai")}${chatflowsBalance.amount === null ? "" : ` · 本次奖励 +${chatflowsBalance.amount}`}`
     : "ChatflowsAI 余额：签到状态确认后显示";
-  const xingchiResult = state.xingchiLastResult;
-  $("xingchi-status-message").textContent = state.run?.task === "xingchi"
-    ? "正在查询签到状态；只会在尚未签到时提交。"
-    : xingchiResult?.message || xingchiLabels[xingchiResult?.status] || "首次执行时请先在星驰 API 页面登录";
-  $("xingchi-status-dot").style.background = state.run?.task === "xingchi" ? "#3566df"
-    : xingchiResult?.status === "rewarded" || xingchiResult?.status === "already_checked_in" ? "#16836a" : "#b77714";
-  const xingchiBalance = state.xingchiBalance;
-  $("xingchi-last-balance").textContent = xingchiBalance
-    ? `星驰 API 今日奖励：${xingchiBalance.amount === null ? "已签到" : `+${xingchiBalance.amount} 额度`} · ${dateTime(xingchiBalance.at, "Asia/Shanghai")}`
-    : "星驰 API：签到确认后显示今日奖励";
+  renderXingchi();
   $("run").textContent = running
     ? `查看当前任务${state.sequence?.current ? `（${state.sequence.currentStep}/${state.sequence.total} ${state.sequence.current === "agentrouter" ? "Agent Router" : state.sequence.current === "apikey" ? "apikey.casa" : state.sequence.current === "chatflows" ? "ChatflowsAI" : "星驰 API"}）` : ""}`
     : "立即执行";

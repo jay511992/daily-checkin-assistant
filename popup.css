@@ -10,11 +10,11 @@ header h1 { font-size: 17px; margin: 0 0 4px; letter-spacing: -.3px; }
 main { padding: 0 22px 18px; }
 .status { background: #fff; border: 1px solid #e1e7f1; border-radius: 14px; padding: 17px; }
 .status-top { display: flex; align-items: center; justify-content: space-between; font-weight: 650; font-size: 14px; }
-#status-dot { width: 8px; height: 8px; border-radius: 50%; background: #9aa6bd; }
+#status-dot, #xingchi-status-dot { width: 8px; height: 8px; border-radius: 50%; background: #9aa6bd; }
 #status-message { line-height: 1.7; color: #626e86; margin: 10px 0; }
 .meta { font-size: 11px; color: #7e8aa1; line-height: 1.8; }
 .divider { height: 1px; background: #e5eaf2; margin: 11px 0; }
-#apikey-status-message, #chatflows-status-message { line-height: 1.7; color: #626e86; margin: 8px 0; }
+#apikey-status-message, #chatflows-status-message, #xingchi-status-message { line-height: 1.7; color: #626e86; margin: 8px 0; }
 .actions { display: flex; gap: 8px; margin: 14px 0 18px; }
 button { font: inherit; cursor: pointer; border: 1px solid #dce3f0; border-radius: 8px; background: #fff; color: inherit; padding: 9px 12px; }
 button:hover { filter: brightness(.96); }
@@ -44,7 +44,7 @@ summary button { float: right; padding-top: 0 !important; }
   :root { background: #171d2a; color: #e2e8f6; }
   .site-links a { color: #a4c2ff; }
   .status, button, input[type="time"], select { background: #202938; border-color: #354157; color: #e2e8f6; }
-  #status-message, #apikey-status-message, #chatflows-status-message, .check-row, .time-row label, summary { color: #adb8cb; }
+  #status-message, #apikey-status-message, #chatflows-status-message, #xingchi-status-message, .check-row, .time-row label, summary { color: #adb8cb; }
   .save { background: #293955; color: #a4c2ff; }
   details, #logs li, .divider { border-color: #354157; background-color: #354157; }
 }
