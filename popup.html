@@ -16,6 +16,8 @@
         <a href="https://apikey.casa/redeem" target="_blank" rel="noopener noreferrer" title="在新标签页打开 apikey.casa 签到页">apikey.casa</a>
         <a href="https://ai.chatflowsai.com/checkin/" target="_blank" rel="noopener noreferrer" title="在新标签页打开 ChatflowsAI 签到页">ChatflowsAI</a>
         <a href="https://xingchiapi.com/dashboard" target="_blank" rel="noopener noreferrer" title="在新标签页打开星驰 API 仪表盘">星驰 API</a>
+        <a href="https://freegg.app/dashboard/overview" target="_blank" rel="noopener noreferrer" title="在新标签页打开 FreeGG 仪表盘">FreeGG</a>
+        <a href="https://sub.omniai.cc/checkin/" target="_blank" rel="noopener noreferrer" title="在新标签页打开 OmniAI 签到页">OmniAI</a>
       </nav>
     </div>
   </header>
@@ -39,6 +41,16 @@
       <div class="status-top"><span>星驰 API</span><span id="xingchi-status-dot"></span></div>
       <p id="xingchi-status-message">首次执行时请先在星驰 API 页面登录</p>
       <div class="meta" id="xingchi-last-balance"></div>
+    </section>
+    <section class="status freegg-status" aria-labelledby="freegg-status-label" aria-live="polite">
+      <div class="status-top"><h2 id="freegg-status-label">FreeGG</h2><span id="freegg-status-dot" aria-hidden="true"></span></div>
+      <p id="freegg-status-message">正在读取 FreeGG 状态…</p>
+      <div class="meta" id="freegg-last-refresh" hidden></div>
+    </section>
+    <section class="status omniai-status" aria-labelledby="omniai-status-label" aria-live="polite">
+      <div class="status-top"><h2 id="omniai-status-label">OmniAI</h2><span id="omniai-status-dot" aria-hidden="true"></span></div>
+      <p id="omniai-status-message">正在读取 OmniAI 状态…</p>
+      <div class="meta" id="omniai-last-checkin" hidden></div>
     </section>
     <div class="actions">
       <button id="run" class="primary" type="button">立即执行</button>
@@ -67,6 +79,15 @@
         <label>星驰 API 时间（北京时间）<input id="xingchi-time" type="time" required></label>
       </div>
       <p class="security-note">首次请在星驰 API 仪表盘登录；签到前会检查今日状态，只在未签到时提交。</p>
+      <label class="toggle-row"><span>FreeGG 每天自动签到</span><input id="freeggEnabled" type="checkbox" role="switch"></label>
+      <div class="time-row">
+        <label>FreeGG 时间（北京时间）<input id="freeggTime" type="time" required></label>
+      </div>
+      <label class="toggle-row"><span>OmniAI 每天自动签到</span><input id="omniaiEnabled" type="checkbox" role="switch"></label>
+      <div class="time-row">
+        <label>OmniAI 时间（北京时间）<input id="omniaiTime" type="time" required></label>
+      </div>
+      <p class="security-note">首次使用请在 OmniAI 页面登录；签到结果和余额以站点返回的信息为准。</p>
       <label class="check-row"><input id="auto-close" type="checkbox"><span>完成后关闭任务标签页</span></label>
       <label class="check-row"><input id="notify" type="checkbox"><span>显示结果与待处理通知</span></label>
       <button id="save" type="button" class="save">保存设置</button>
@@ -76,7 +97,7 @@
       <summary>最近记录 <button id="clear-logs" type="button" class="text-button">清空</button></summary>
       <ol id="logs"></ol>
     </details>
-    <p class="note">点击“立即执行”后会依次处理 Agent Router、apikey.casa、ChatflowsAI、星驰 API；当天已签到的站点会跳过。首次使用时请在各自打开的页面手动登录或授权。浏览器需保持运行；错过时间会在启动后补执行。</p>
+    <p class="note">点击“立即执行”后会依次处理 Agent Router、apikey.casa、ChatflowsAI、星驰 API、FreeGG、OmniAI。当天已完成的站点会跳过。首次使用请在任务页面手动登录或授权。定时执行时浏览器需保持运行。错过时间后会在浏览器启动时补执行。</p>
   </main>
   <script type="module" src="popup.js"></script>
 </body>

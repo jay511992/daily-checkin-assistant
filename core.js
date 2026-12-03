@@ -4,6 +4,8 @@ export const APIKEY_SITE = "https://apikey.casa";
 export const CHATFLOWS_SITE = "https://ai.chatflowsai.com";
 export const XINGCHI_SITE = "https://xingchiapi.com";
 export const XINGCHI_API = "https://api.xingchiapi.com";
+export const FREEGG_SITE = "https://freegg.app";
+export const OMNIAI_SITE = "https://sub.omniai.cc";
 export const CALLBACK_RULE_ID = 73101;
 export const AGENTROUTER_QUOTA_PER_UNIT = 500000;
 export const RETRY_DELAY = 30 * 60 * 1000;
@@ -21,6 +23,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
   chatflowsTime: "12:05",
   xingchiEnabled: true,
   xingchiTime: "08:05",
+  freeggEnabled: true,
+  freeggTime: "08:05",
+  omniaiEnabled: true,
+  omniaiTime: "08:05",
   autoClose: true,
   notify: true
 });
@@ -50,11 +56,13 @@ export function clock(now, timeZone) {
 
 export function validateSettings(input) {
   const result = { ...DEFAULT_SETTINGS };
-  for (const key of ["enabled", "autoClose", "notify", "apikeyEnabled", "chatflowsEnabled", "xingchiEnabled"]) {
+  for (const key of ["enabled", "autoClose", "notify", "apikeyEnabled", "chatflowsEnabled", "xingchiEnabled", "freeggEnabled", "omniaiEnabled"]) {
     if (key in input) {
       if (typeof input[key] !== "boolean") throw new Error(key === "apikeyEnabled" ? "apikey.casa 开关设置无效"
         : key === "chatflowsEnabled" ? "ChatflowsAI 开关设置无效"
-          : key === "xingchiEnabled" ? "星驰 API 开关设置无效" : "开关设置无效");
+          : key === "xingchiEnabled" ? "星驰 API 开关设置无效"
+            : key === "freeggEnabled" ? "FreeGG 开关设置无效"
+              : key === "omniaiEnabled" ? "OmniAI 开关设置无效" : "开关设置无效");
       result[key] = input[key];
     }
   }
@@ -78,6 +86,14 @@ export function validateSettings(input) {
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(input.xingchiTime)) throw new Error("请输入有效的星驰 API 每日时间");
     result.xingchiTime = input.xingchiTime;
   }
+  if ("freeggTime" in input) {
+    if (typeof input.freeggTime !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(input.freeggTime)) throw new Error("请输入有效的 FreeGG 每日时间");
+    result.freeggTime = input.freeggTime;
+  }
+  if ("omniaiTime" in input) {
+    if (typeof input.omniaiTime !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(input.omniaiTime)) throw new Error("请输入有效的 OmniAI 每日时间");
+    result.omniaiTime = input.omniaiTime;
+  }
   return result;
 }
 
@@ -100,15 +116,18 @@ export function nextScheduledAt(settings, now = Date.now()) {
 export function dailyTaskDue(settings, state, task, now = Date.now()) {
   const enabled = task === "agentrouter" ? settings.enabled
     : task === "apikey" ? settings.apikeyEnabled : task === "chatflows" ? settings.chatflowsEnabled
-      : task === "xingchi" ? settings.xingchiEnabled : false;
+      : task === "xingchi" ? settings.xingchiEnabled : task === "freegg" ? settings.freeggEnabled
+        : task === "omniai" ? settings.omniaiEnabled : false;
+  if (!enabled) return false;
   const timeZone = task === "agentrouter" ? settings.timeZone : "Asia/Shanghai";
   const current = clock(now, timeZone);
   const day = current.day;
-  const prefix = task === "agentrouter" ? "" : task === "apikey" ? "apikey" : task === "chatflows" ? "chatflows" : "xingchi";
+  const prefix = task === "agentrouter" ? "" : task;
   const lastSuccessDay = task === "agentrouter" ? (state.agentrouterLastSuccessDay ?? state.lastLoginDay)
     : state[`${prefix}LastSuccessDay`];
   const [hour, minute] = (task === "agentrouter" ? settings.time
-    : task === "apikey" ? settings.apikeyTime : task === "chatflows" ? settings.chatflowsTime : settings.xingchiTime).split(":").map(Number);
+    : task === "apikey" ? settings.apikeyTime : task === "chatflows" ? settings.chatflowsTime
+      : task === "freegg" ? settings.freeggTime : task === "omniai" ? settings.omniaiTime : settings.xingchiTime).split(":").map(Number);
   const blockedDay = task === "agentrouter" ? state.blockedDay : state[`${prefix}BlockedDay`];
   const attemptDay = task === "agentrouter" ? state.attemptDay : state[`${prefix}AttemptDay`];
   const attempts = task === "agentrouter" ? state.automaticAttempts : state[`${prefix}AutomaticAttempts`];
@@ -138,6 +157,10 @@ export function pendingTaskSequence(settings, state, now = Date.now(), { manual 
       (manual || dailyTaskDue(settings, state, "chatflows", now))) tasks.push("chatflows");
   if ((manual || settings.xingchiEnabled) && state.xingchiLastSuccessDay !== beijingDay &&
       (manual || dailyTaskDue(settings, state, "xingchi", now))) tasks.push("xingchi");
+  if (state.freeggLastSuccessDay !== beijingDay &&
+      (manual || dailyTaskDue(settings, state, "freegg", now))) tasks.push("freegg");
+  if (state.omniaiLastSuccessDay !== beijingDay &&
+      (manual || dailyTaskDue(settings, state, "omniai", now))) tasks.push("omniai");
   return tasks;
 }
 
@@ -146,10 +169,24 @@ export function nextDueTask(settings, state, now = Date.now()) {
   if (dailyTaskDue(settings, state, "apikey", now)) return "apikey";
   if (dailyTaskDue(settings, state, "chatflows", now)) return "chatflows";
   if (dailyTaskDue(settings, state, "xingchi", now)) return "xingchi";
+  if (dailyTaskDue(settings, state, "freegg", now)) return "freegg";
+  if (dailyTaskDue(settings, state, "omniai", now)) return "omniai";
   return null;
 }
 
 export function resultForTask(task, payload = {}) {
+  if (task === "freegg") {
+    // Fixed messages keep page text, identity and account values out of storage.
+    const messages = {
+      page_refreshed: "FreeGG 页面已刷新（按站点规则签到）",
+      needs_login: "FreeGG 尚未登录，请在任务页面正常登录后重试",
+      needs_attention: "FreeGG 概览页尚未就绪，请检查登录、验证或页面状态后重试",
+      cancelled: "FreeGG 本次刷新任务已停止",
+      error: "FreeGG 概览页加载失败，尚未确认页面刷新，请稍后重试"
+    };
+    const status = Object.hasOwn(messages, payload?.status) ? payload.status : "error";
+    return { status, message: messages[status] };
+  }
   if (task === "apikey" || task === "chatflows" || task === "xingchi") {
     const siteName = task === "apikey" ? "apikey.casa" : task === "chatflows" ? "ChatflowsAI" : "星驰 API";
     const isCurrency = task === "apikey";
@@ -176,6 +213,27 @@ export function resultForTask(task, payload = {}) {
       return { status: payload.status, message: typeof payload.message === "string" ? payload.message.slice(0, 240) : `${siteName} 任务需要处理`, ...common };
     }
     return { status: "error", message: typeof payload.message === "string" ? payload.message.slice(0, 240) : `${siteName} 签到结果未确认，请打开任务页面查看`, ...common };
+  }
+  if (task === "omniai") {
+    const amount = typeof payload.amount === "number" && Number.isFinite(payload.amount) && payload.amount >= 0 && payload.amount <= 1e15 ? payload.amount : null;
+    const balance = typeof payload.balance === "number" && Number.isFinite(payload.balance) && payload.balance >= 0 && payload.balance <= 1e15 ? payload.balance : null;
+    if (payload.status === "rewarded") return {
+      status: "rewarded", message: `OmniAI 签到成功${amount === null ? "" : `，已领取 $${amount.toFixed(2)}`}`,
+      amount, balance
+    };
+    if (payload.status === "already_checked_in") return {
+      status: "already_checked_in", message: `OmniAI 今天已签到${amount === null ? "" : `，今日领取 $${amount.toFixed(2)}`}`,
+      amount, balance
+    };
+    if (["needs_login", "needs_attention", "cancelled", "unavailable", "interrupted"].includes(payload.status)) {
+      const message = payload.status === "needs_login" ? "需要登录"
+        : payload.status === "needs_attention" ? "需要处理"
+          : payload.status === "unavailable" ? "今日签到已暂停"
+            : payload.status === "interrupted" ? "上次签到尚未确认"
+              : "任务已停止";
+      return { status: payload.status, message: `OmniAI ${message}` };
+    }
+    return { status: "error", message: "OmniAI 签到结果未确认，请打开任务页面查看" };
   }
   return loginResult(payload);
 }

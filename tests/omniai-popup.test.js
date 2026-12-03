@@ -1,0 +1,123 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { setImmediate } from "node:timers/promises";
+import test from "node:test";
+import { DEFAULT_SETTINGS, OMNIAI_SITE, validateSettings } from "../core.js";
+
+const popup = await readFile(new URL("../popup.html", import.meta.url), "utf8");
+let instance = 0;
+
+async function loadPopup(context, snapshot, startAt = Date.now()) {
+  const elements = new Map([...popup.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [id, {
+    style: {}, replaceChildren() {}, reportValidity() { return Boolean(this.value); },
+    addEventListener(type, listener) { this[type] = listener; }
+  }]));
+  const previousDocument = globalThis.document;
+  const previousChrome = globalThis.chrome;
+  const requests = [];
+  let onChanged;
+  let now = startAt;
+  let midnight;
+  context.mock.method(Date, "now", () => now);
+  const schedule = globalThis.setTimeout;
+  context.mock.method(globalThis, "setTimeout", (callback, delay, ...args) => {
+    const timer = schedule(callback, delay, ...args).unref();
+    midnight = { callback, at: now + delay, timer };
+    return timer;
+  });
+  globalThis.document = { getElementById: id => elements.get(id) };
+  globalThis.chrome = {
+    runtime: { async sendMessage(message) {
+      requests.push(message);
+      if (message.type === "SNAPSHOT") return structuredClone(snapshot);
+      if (message.type === "SAVE_SETTINGS") snapshot.settings = validateSettings(message.settings);
+      return { ok: true };
+    } },
+    storage: { onChanged: { addListener(listener) { onChanged = listener; } } }
+  };
+  context.after(() => {
+    clearTimeout(midnight?.timer);
+    globalThis.document = previousDocument;
+    globalThis.chrome = previousChrome;
+  });
+  await import(`../popup.js?omniai-test=${++instance}`);
+  await setImmediate();
+  return {
+    element: id => elements.get(id), requests,
+    async renderState(state) {
+      snapshot.state = state;
+      onChanged({ state: {} }, "local");
+      await setImmediate();
+    },
+    advanceToMidnight() { now = midnight.at; midnight.callback(); }
+  };
+}
+
+test("OmniAI links to check-in and has labeled time and switch controls", () => {
+  const link = popup.match(/<a\b([^>]*)>OmniAI<\/a>/)?.[1];
+  assert.ok(link?.includes(`href="${OMNIAI_SITE}/checkin/"`));
+  assert.match(link, /target="_blank"/);
+  assert.match(link, /rel="[^"]*\bnoopener\b/);
+  assert.match(popup, /<label[^>]*><span>OmniAI[^<]*<\/span><input id="omniaiEnabled"[^>]*role="switch"/);
+  assert.match(popup, /<label>OmniAI[^<]*北京时间[^<]*<input id="omniaiTime" type="time" required/);
+});
+
+test("OmniAI settings load, validate, preserve unsaved edits and round-trip", async context => {
+  const snapshot = { settings: validateSettings({ enabled: false, apikeyEnabled: false,
+    chatflowsEnabled: false, xingchiEnabled: false, freeggEnabled: false }), state: {}, logs: [],
+    nextAt: Date.parse("2026-12-01T00:05:00Z") };
+  const { element, requests, renderState } = await loadPopup(context, snapshot);
+  assert.equal(element("omniaiEnabled").checked, true);
+  assert.equal(element("omniaiTime").value, "08:05");
+  assert.match(element("next-run").textContent, /08:05（北京时间）/);
+  element("omniaiEnabled").checked = false;
+  element("omniaiEnabled").input();
+  element("omniaiTime").value = "";
+  await element("save").click();
+  assert.equal(requests.some(message => message.type === "SAVE_SETTINGS"), false);
+  element("omniaiTime").value = "10:35";
+  await renderState({});
+  assert.equal(element("omniaiTime").value, "10:35");
+  await element("save").click();
+  assert.equal(snapshot.settings.omniaiEnabled, false);
+  assert.equal(snapshot.settings.omniaiTime, "10:35");
+  assert.match(element("next-run").textContent, /自动任务已关闭/);
+});
+
+test("OmniAI displays progress, action-required and disabled-site results distinctly", async context => {
+  const snapshot = { settings: { ...DEFAULT_SETTINGS }, state: {}, logs: [] };
+  const { element, renderState } = await loadPopup(context, snapshot);
+  assert.match(element("omniai-status-message").textContent, /暂无签到记录/);
+  await renderState({ run: { task: "omniai" }, sequence: { current: "omniai", currentStep: 6, total: 6 } });
+  assert.equal(element("run").textContent, "查看当前任务（6/6 OmniAI）");
+  assert.match(element("status-message").textContent, /OmniAI/);
+  await renderState({ run: { task: "omniai", attentionShown: true } });
+  assert.match(element("omniai-status-message").textContent, /登录或验证/);
+  for (const [status, expected] of [["needs_login", /登录/], ["needs_attention", /验证/],
+    ["unavailable", /站点已暂停签到/], ["error", /未确认/], ["cancelled", /停止/]]) {
+    await renderState({ omniaiLastResult: { status } });
+    assert.match(element("omniai-status-message").textContent, expected);
+  }
+});
+
+test("OmniAI marks past rewards and never reuses yesterday's amount for today's confirmation", async context => {
+  const now = Date.parse("2026-11-30T15:59:59Z");
+  const snapshot = { settings: { ...DEFAULT_SETTINGS, timeZone: "UTC" }, state: {}, logs: [] };
+  const { element, renderState, advanceToMidnight } = await loadPopup(context, snapshot, now);
+  await renderState({ omniaiLastResult: { status: "rewarded", amount: 0.3, balance: 4.5, at: now },
+    omniaiLastSuccessAt: now, omniaiLastSuccessDay: "2026-11-30" });
+  assert.match(element("omniai-status-message").textContent, /今日已签到/);
+  assert.match(element("omniai-last-checkin").textContent, /今日领取.*\$0\.30.*23:59/);
+  advanceToMidnight();
+  assert.match(element("omniai-status-message").textContent, /上次已签到/);
+  assert.match(element("omniai-last-checkin").textContent, /上次确认奖励.*\$0\.30/);
+  await renderState({ omniaiLastResult: { status: "already_checked_in", amount: null, balance: null, at: now + 1000 },
+    omniaiLastSuccessAt: now + 1000, omniaiLastSuccessDay: "2026-12-01" });
+  assert.match(element("omniai-status-message").textContent, /今日已签到/);
+  assert.doesNotMatch(element("omniai-last-checkin").textContent, /\$0\.30/);
+});
+
+test("OmniAI replaces loading message when backend is unavailable", async context => {
+  const { element } = await loadPopup(context, { error: "后台不可用" });
+  assert.match(element("omniai-status-message").textContent, /无法读取 OmniAI 状态/);
+});

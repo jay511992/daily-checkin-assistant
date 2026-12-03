@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { SITE, APIKEY_SITE, CHATFLOWS_SITE, XINGCHI_SITE } from "../core.js";
+import { SITE, APIKEY_SITE, CHATFLOWS_SITE, XINGCHI_SITE, FREEGG_SITE } from "../core.js";
 
 const manifest = JSON.parse(await readFile(new URL("../manifest.json", import.meta.url), "utf8"));
 const popup = await readFile(new URL("../popup.html", import.meta.url), "utf8");
@@ -13,7 +13,7 @@ test("Chrome manifest is MV3 with only the target site host permissions", () => 
   assert.equal(manifest.manifest_version, 3);
   assert.deepEqual([...manifest.host_permissions].sort(), [
     "https://agentrouter.org/*", "https://ai.chatflowsai.com/*", "https://api.xingchiapi.com/*", "https://apikey.casa/*",
-    "https://ps.air-outer.com/*", "https://xingchiapi.com/*"
+    "https://freegg.app/*", "https://ps.air-outer.com/*", "https://sub.omniai.cc/*", "https://xingchiapi.com/*"
   ]);
   assert.ok(manifest.permissions.includes("declarativeNetRequestWithHostAccess"));
   assert.equal("cookies" in manifest.permissions, false);
@@ -24,7 +24,7 @@ test("Chrome manifest is MV3 with only the target site host permissions", () => 
 test("page observation and extension bridge only run on the intended site", () => {
   assert.deepEqual(manifest.content_scripts.map(script => script.matches), [
     ["https://ps.air-outer.com/*"], ["https://ps.air-outer.com/*"], ["https://apikey.casa/*"],
-    ["https://ai.chatflowsai.com/*"], ["https://xingchiapi.com/*"]
+    ["https://ai.chatflowsai.com/*"], ["https://xingchiapi.com/*"], ["https://freegg.app/*"], ["https://sub.omniai.cc/*"]
   ]);
   assert.equal(manifest.content_scripts[0].world, "MAIN");
   assert.equal(manifest.content_scripts[2].js[0], "apikey-bridge.js");
@@ -50,7 +50,7 @@ test("popup site names link directly to each user page in a new tab", () => {
     .map(([, attributes, name]) => [name.trim(), attributes]));
   for (const [name, url] of Object.entries({
     "Agent Router": `${SITE}/console`, "apikey.casa": `${APIKEY_SITE}/redeem`,
-    ChatflowsAI: `${CHATFLOWS_SITE}/checkin/`, "星驰 API": `${XINGCHI_SITE}/dashboard`
+    ChatflowsAI: `${CHATFLOWS_SITE}/checkin/`, "星驰 API": `${XINGCHI_SITE}/dashboard`, FreeGG: `${FREEGG_SITE}/dashboard/overview`
   })) {
     assert.ok(links[name]?.includes(`href="${url}"`), `${name} should link to ${url}`);
     assert.match(links[name], /\btarget="_blank"/);
@@ -81,11 +81,13 @@ test("Xingchi checks claimed_today and gates its API call through the task tab",
   assert.match(xingchiBridge, /XINGCHI_API_REQUEST/);
   assert.match(xingchiBridge, /request\("\/user\/checkin"\)/);
   assert.match(xingchiBridge, /claimed_today/);
-  assert.match(xingchiBridge, /const \{ ok, body \} = await request\("\/user\/checkin"\)/);
+  assert.match(xingchiBridge, /const \{ ok, body, token \} = await request\("\/user\/checkin"\)/);
   assert.match(xingchiBridge, /if \(!ok \|\| !body/);
   assert.doesNotMatch(xingchiBridge, /if \(!response\.ok/);
   assert.match(xingchiBridge, /XINGCHI_RESULT/);
-  assert.doesNotMatch(xingchiBridge, /chrome\.cookies|cookies\.get|localStorage\.setItem/);
+  assert.doesNotMatch(xingchiBridge, /chrome\.cookies|cookies\.get|localStorage\.setItem|\/auth\/refresh|refresh_token/);
+  assert.match(xingchiBridge, /waitForLogin/);
+  assert.match(xingchiBridge, /context\.deadline - 10000/);
   const background = await readFile(new URL("../background.js", import.meta.url), "utf8");
   assert.match(background, /X-User-UI-Request/);
   assert.match(background, /message\.path !== "\/user\/checkin"/);
@@ -100,10 +102,40 @@ test("Agent Router schedules a retry when the balance is unavailable", async () 
 
 test("background starts the saved queue in its declared order and resumes it after a result", async () => {
   const background = await readFile(new URL("../background.js", import.meta.url), "utf8");
-  assert.match(background, /if \(task === "agentrouter"\) return startRun\(sequence\.manual\);\s*if \(task === "apikey"\) return startApikeyTask\(sequence\.manual\);\s*if \(task === "chatflows"\) return startChatflowsTask\(sequence\.manual\);\s*return startXingchiTask\(sequence\.manual\);/);
+  assert.match(background, /if \(task === "agentrouter"\) return startRun\(sequence\.manual\);\s*if \(task === "apikey"\) return startApikeyTask\(sequence\.manual\);\s*if \(task === "chatflows"\) return startChatflowsTask\(sequence\.manual\);\s*if \(task === "xingchi"\) return startXingchiTask\(sequence\.manual\);\s*if \(task === "freegg"\) return startFreeggTask\(sequence\.manual\);/);
   assert.match(background, /if \(sequence\)\s*\{\s*await startSequenceNext\(\);/);
   assert.match(background, /if \(message\.type === "RUN_NOW"\) return startSequence\(true\);/);
   assert.match(background, /message\.type === "CHATFLOWS_RESULT"/);
   assert.match(background, /message\.type === "XINGCHI_RESULT"/);
   assert.match(background, /clock\(Date\.now\(\), "Asia\/Shanghai"\)\.minutes < 12 \* 60/);
+});
+
+test("FreeGG uses only its isolated top-frame DOM bridge with no API or credential access", async () => {
+  const bridge = await readFile(new URL("../freegg-bridge.js", import.meta.url), "utf8");
+  const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+  const script = manifest.content_scripts.find(entry => entry.js.includes("freegg-bridge.js"));
+  assert.equal(manifest.version, "1.14.0");
+  assert.equal(pkg.version, manifest.version);
+  assert.deepEqual(script.matches, [`${FREEGG_SITE}/*`]);
+  assert.equal(script.run_at, "document_start");
+  assert.notEqual(script.world, "MAIN");
+  assert.notEqual(script.all_frames, true);
+  for (const permission of ["cookies", "scripting", "webRequest"]) assert.equal(manifest.permissions.includes(permission), false);
+  assert.doesNotMatch(bridge, /\bfetch\s*\(|XMLHttpRequest|sendBeacon|POST|localStorage|sessionStorage|document\.cookie|chrome\.storage|\.click\s*\(|\.submit\s*\(/);
+  assert.match(bridge, /FREEGG_TASK_CONTEXT/);
+  assert.match(bridge, /FREEGG_TASK_RESULT/);
+});
+
+test("OmniAI bridge is restricted to its own site and adds no credential permissions", async () => {
+  const bridge = await readFile(new URL("../omniai-bridge.js", import.meta.url), "utf8");
+  const script = manifest.content_scripts.find(entry => entry.js.includes("omniai-bridge.js"));
+  assert.ok(manifest.host_permissions.includes("https://sub.omniai.cc/*"));
+  assert.deepEqual(script.matches, ["https://sub.omniai.cc/*"]);
+  assert.equal(script.run_at, "document_start");
+  assert.notEqual(script.world, "MAIN");
+  assert.notEqual(script.all_frames, true);
+  assert.match(bridge, /OMNIAI_TASK_CONTEXT/);
+  assert.match(bridge, /OMNIAI_TASK_RESULT/);
+  assert.deepEqual(manifest.permissions, ["alarms", "storage", "notifications", "declarativeNetRequestWithHostAccess"]);
+  assert.doesNotMatch(bridge, /chrome\.storage|chrome\.cookies|document\.cookie|localStorage\.setItem|\?token=/);
 });

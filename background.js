@@ -1,5 +1,5 @@
 import {
-  SITE, CANONICAL, APIKEY_SITE, CHATFLOWS_SITE, XINGCHI_SITE, XINGCHI_API, CALLBACK_RULE_ID, AGENTROUTER_QUOTA_PER_UNIT, DEFAULT_SETTINGS, RETRY_DELAY, ATTENTION_DELAY,
+  SITE, CANONICAL, APIKEY_SITE, CHATFLOWS_SITE, XINGCHI_SITE, XINGCHI_API, FREEGG_SITE, OMNIAI_SITE, CALLBACK_RULE_ID, AGENTROUTER_QUOTA_PER_UNIT, DEFAULT_SETTINGS, RETRY_DELAY, ATTENTION_DELAY,
   RUN_TIMEOUT, clock, validateSettings, nextScheduledAt, automaticRunDue, dailyTaskDue,
   pendingTaskSequence, nextDueTask, shouldContinueSequence, agentrouterBalanceNeedsRetry,
   callbackRule, validateAuthorization, loginResult, resultForTask, formatBalance, safeName
@@ -7,6 +7,8 @@ import {
 import { XINGCHI_TIME_ZONE, XINGCHI_INTERRUPTED, repairXingchiRecovery } from "./xingchi-status.js";
 
 const ALARMS = { daily: "daily", heartbeat: "heartbeat", retry: "retry", attention: "attention", timeout: "timeout" };
+const FREEGG_INTERRUPTED = { status: "interrupted", message: "FreeGG 上次概览页刷新未完成，将按每日重试限制稍后重试" };
+const OMNIAI_INTERRUPTED = { status: "interrupted", message: "OmniAI 上次签到尚未确认，将按每日重试限制稍后重试" };
 let queue = Promise.resolve();
 
 function serial(work) {
@@ -60,7 +62,7 @@ async function schedule() {
   }
   await chrome.alarms.clear(ALARMS.daily);
   await chrome.alarms.clear(ALARMS.retry);
-  if (!settings.enabled && !settings.apikeyEnabled && !settings.chatflowsEnabled && !settings.xingchiEnabled) return;
+  if (!settings.enabled && !settings.apikeyEnabled && !settings.chatflowsEnabled && !settings.xingchiEnabled && !settings.freeggEnabled && !settings.omniaiEnabled) return;
   const nextAgentrouter = settings.enabled ? nextScheduledAt(settings) : Infinity;
   const nextApikey = settings.apikeyEnabled
     ? nextScheduledAt({ time: settings.apikeyTime, timeZone: "Asia/Shanghai" }) : Infinity;
@@ -68,13 +70,19 @@ async function schedule() {
     ? nextScheduledAt({ time: settings.chatflowsTime < "12:00" ? "12:00" : settings.chatflowsTime, timeZone: "Asia/Shanghai" }) : Infinity;
   const nextXingchi = settings.xingchiEnabled
     ? nextScheduledAt({ time: settings.xingchiTime, timeZone: "Asia/Shanghai" }) : Infinity;
-  const nextAt = Math.min(nextAgentrouter, nextApikey, nextChatflows, nextXingchi);
+  const nextFreegg = settings.freeggEnabled
+    ? nextScheduledAt({ time: settings.freeggTime, timeZone: "Asia/Shanghai" }) : Infinity;
+  const nextOmniai = settings.omniaiEnabled
+    ? nextScheduledAt({ time: settings.omniaiTime, timeZone: "Asia/Shanghai" }) : Infinity;
+  const nextAt = Math.min(nextAgentrouter, nextApikey, nextChatflows, nextXingchi, nextFreegg, nextOmniai);
   if (Number.isFinite(nextAt)) await chrome.alarms.create(ALARMS.daily, { when: nextAt });
   const retryAt = Math.min(
     settings.enabled && state.retryAt > Date.now() ? state.retryAt : Infinity,
     settings.apikeyEnabled && state.apikeyRetryAt > Date.now() ? state.apikeyRetryAt : Infinity,
     settings.chatflowsEnabled && state.chatflowsRetryAt > Date.now() ? state.chatflowsRetryAt : Infinity,
-    settings.xingchiEnabled && state.xingchiRetryAt > Date.now() ? state.xingchiRetryAt : Infinity
+    settings.xingchiEnabled && state.xingchiRetryAt > Date.now() ? state.xingchiRetryAt : Infinity,
+    settings.freeggEnabled && state.freeggRetryAt > Date.now() ? state.freeggRetryAt : Infinity,
+    settings.omniaiEnabled && state.omniaiRetryAt > Date.now() ? state.omniaiRetryAt : Infinity
   );
   if (Number.isFinite(retryAt) && !state.run) {
     await chrome.alarms.create(ALARMS.retry, { when: retryAt });
@@ -98,9 +106,10 @@ async function finish(result, payload = {}) {
   state.run = null;
   if (!shouldContinueSequence(result)) state.sequence = null;
   if (run.task !== "agentrouter") {
-    const prefix = run.task === "apikey" ? "apikey" : run.task === "chatflows" ? "chatflows" : "xingchi";
-    state[`${prefix}LastResult`] = { ...result, at: now, userId: result.userId ?? null };
-    if (["rewarded", "already_checked_in"].includes(result.status)) {
+    const prefix = run.task;
+    state[`${prefix}LastResult`] = ["freegg", "omniai"].includes(run.task) ? { ...result, at: now }
+      : { ...result, at: now, userId: result.userId ?? null };
+    if (run.task === "freegg" ? result.status === "page_refreshed" : ["rewarded", "already_checked_in"].includes(result.status)) {
       state[`${prefix}LastSuccessDay`] = day;
       state[`${prefix}LastSuccessAt`] = now;
       state[`${prefix}RetryAt`] = null;
@@ -109,9 +118,10 @@ async function finish(result, payload = {}) {
     } else {
       const interruptedToday = result.status === "interrupted" && Number.isFinite(run.startedAt) && clock(run.startedAt, taskTimeZone).day === day;
       state[`${prefix}RetryAt`] = result.status === "error" || interruptedToday ? now + RETRY_DELAY : null;
-      if (["needs_attention", "needs_login", "cancelled"].includes(result.status)) state[`${prefix}BlockedDay`] = day;
+      if (["needs_attention", "needs_login", "cancelled"].includes(result.status) ||
+          (run.task === "omniai" && result.status === "unavailable")) state[`${prefix}BlockedDay`] = day;
     }
-    if (run.task !== "xingchi" && typeof result.balance === "number" && Number.isFinite(result.balance)) {
+    if (run.task !== "xingchi" && run.task !== "freegg" && typeof result.balance === "number" && Number.isFinite(result.balance)) {
       state[`${prefix}Balance`] = {
         value: result.balance,
         delta: typeof result.balanceDelta === "number" && Number.isFinite(result.balanceDelta) ? result.balanceDelta : null,
@@ -166,11 +176,11 @@ async function finish(result, payload = {}) {
   await saveState(state);
   await clearRunResources();
   await log(result.status, result.message);
-  await badge(result.status === "rewarded" ? "✓" : result.status === "logged_in" ? "OK" : "!",
-    ["rewarded", "logged_in", "already_checked_in"].includes(result.status) ? "#16836a" : "#b77714");
+  await badge(["rewarded", "page_refreshed"].includes(result.status) ? "✓" : result.status === "logged_in" ? "OK" : "!",
+    ["rewarded", "logged_in", "already_checked_in", "page_refreshed"].includes(result.status) ? "#16836a" : "#b77714");
   await schedule();
   await notify(result.message);
-  if (["rewarded", "logged_in", "already_checked_in"].includes(result.status) && settings.autoClose) {
+  if (["rewarded", "logged_in", "already_checked_in", "page_refreshed"].includes(result.status) && settings.autoClose) {
     await chrome.tabs.remove(closingTabId).catch(() => {});
   }
   if (!shouldContinueSequence(result)) return;
@@ -188,11 +198,13 @@ async function attention() {
   await saveState(state);
   await badge("!", "#b77714");
   const task = state.run.task;
-  const message = task === "apikey"
+  const message = task === "omniai" ? "OmniAI 签到尚未完成，请在任务页面登录或检查签到状态"
+    : task === "apikey"
     ? "apikey.casa 签到尚未完成，请打开任务页面检查邮箱登录、人机验证或账号安全提示"
     : task === "chatflows"
       ? "ChatflowsAI 签到尚未完成，请打开任务页面完成登录或检查账号状态"
       : task === "xingchi" ? "星驰 API 签到尚未完成，请在打开的页面登录或检查账号状态"
+      : task === "freegg" ? "FreeGG 概览页尚未完成刷新，请在任务页面正常登录或检查验证、页面状态"
       : "Agent Router 登录仍未完成，请检查 GitHub 登录、授权或网络";
   await log("needs_attention", message);
   await notify(message);
@@ -348,6 +360,74 @@ async function startXingchiTask(manual, force = false) {
   }
 }
 
+async function startFreeggTask(manual) {
+  const { settings, state } = await data();
+  if (state.run) {
+    if (manual) await focusTask();
+    return { started: false, message: "已有每日任务正在运行" };
+  }
+  const now = Date.now();
+  const day = clock(now, "Asia/Shanghai").day;
+  if (state.freeggLastSuccessDay === day) return { started: false, message: "FreeGG 今天已刷新，跳过本次任务" };
+  if (!manual && !dailyTaskDue(settings, state, "freegg", now)) return { started: false };
+  if (state.freeggAttemptDay !== day) { state.freeggAttemptDay = day; state.freeggAutomaticAttempts = 0; }
+  if (!manual) state.freeggAutomaticAttempts = (state.freeggAutomaticAttempts || 0) + 1;
+  state.freeggRetryAt = null;
+  state.freeggBlockedDay = null;
+  state.pendingTabId = null;
+  state.run = { id: crypto.randomUUID(), tabId: null, startedAt: now, stage: "freegg", task: "freegg", manual, automatic: !manual, timeoutSet: false };
+  await saveState(state);
+  await clearRunResources();
+  await badge("…", "#3566df");
+  await log("freegg_running", `${manual ? "手动" : "定时"}开始刷新 FreeGG 概览页`);
+  try {
+    const tab = await chrome.tabs.create({ url: `${FREEGG_SITE}/dashboard/overview`, active: manual });
+    state.run.tabId = tab.id;
+    state.run.timeoutSet = true;
+    await saveState(state);
+    await chrome.alarms.create(ALARMS.attention, { when: now + ATTENTION_DELAY });
+    await chrome.alarms.create(ALARMS.timeout, { when: now + RUN_TIMEOUT });
+    return { started: true };
+  } catch {
+    await finish(resultForTask("freegg", { status: "error" }));
+    return { started: false, message: "无法打开 FreeGG 概览页" };
+  }
+}
+
+async function startOmniaiTask(manual, force = false) {
+  const { settings, state } = await data();
+  if (state.run) {
+    if (manual) await focusTask();
+    return { started: false, message: "已有每日任务正在运行" };
+  }
+  const now = Date.now();
+  const day = clock(now, "Asia/Shanghai").day;
+  if (state.omniaiLastSuccessDay === day) return { started: false, message: "OmniAI 今天已签到，跳过本次签到" };
+  if (!manual && !force && !dailyTaskDue(settings, state, "omniai", now)) return { started: false };
+  if (state.omniaiAttemptDay !== day) { state.omniaiAttemptDay = day; state.omniaiAutomaticAttempts = 0; }
+  if (force || !manual) state.omniaiAutomaticAttempts = (state.omniaiAutomaticAttempts || 0) + 1;
+  state.omniaiRetryAt = null;
+  state.omniaiBlockedDay = null;
+  state.pendingTabId = null;
+  state.run = { id: crypto.randomUUID(), tabId: null, startedAt: now, stage: "omniai", task: "omniai", manual, automatic: force || !manual, timeoutSet: false };
+  await saveState(state);
+  await clearRunResources();
+  await badge("…", "#3566df");
+  await log("omniai_running", `${manual ? "手动" : "定时"}开始 OmniAI 签到`);
+  try {
+    const tab = await chrome.tabs.create({ url: `${OMNIAI_SITE}/checkin/`, active: manual });
+    state.run.tabId = tab.id;
+    state.run.timeoutSet = true;
+    await saveState(state);
+    await chrome.alarms.create(ALARMS.attention, { when: now + ATTENTION_DELAY });
+    await chrome.alarms.create(ALARMS.timeout, { when: now + RUN_TIMEOUT });
+    return { started: true };
+  } catch {
+    await finish({ status: "error", message: "无法打开 OmniAI 签到页面，请稍后重试" });
+    return { started: false, message: "无法打开 OmniAI 签到页面" };
+  }
+}
+
 async function focusTask() {
   const { state } = await data();
   const tabId = state.run?.tabId ?? state.pendingTabId;
@@ -365,8 +445,19 @@ function isTaskSender(sender, run) {
   if (!run || sender.tab?.id !== run.tabId || sender.frameId !== 0) return false;
   const expectedOrigins = run.task === "apikey" ? [APIKEY_SITE]
     : run.task === "chatflows" ? [CHATFLOWS_SITE]
-      : run.task === "xingchi" ? [XINGCHI_SITE, XINGCHI_API] : [SITE];
+      : run.task === "xingchi" ? [XINGCHI_SITE, XINGCHI_API]
+        : run.task === "freegg" ? [FREEGG_SITE]
+          : run.task === "omniai" ? [OMNIAI_SITE] : [SITE];
   try { return expectedOrigins.includes(new URL(sender.url).origin); } catch { return false; }
+}
+
+function isOmniaiCheckinUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.origin === OMNIAI_SITE && /^\/checkin\/?$/.test(url.pathname);
+  } catch {
+    return false;
+  }
 }
 
 async function startSequenceNext() {
@@ -382,6 +473,10 @@ async function startSequenceNext() {
     if (task === "chatflows" && state.chatflowsLastSuccessDay === clock(Date.now(), "Asia/Shanghai").day) continue;
     if (task === "xingchi" && ((!sequence.manual && !settings.xingchiEnabled) ||
         state.xingchiLastSuccessDay === clock(Date.now(), "Asia/Shanghai").day)) continue;
+    if (task === "freegg" && ((!sequence.manual && !settings.freeggEnabled) ||
+        state.freeggLastSuccessDay === clock(Date.now(), "Asia/Shanghai").day)) continue;
+    if (task === "omniai" && ((!sequence.manual && !settings.omniaiEnabled) ||
+        state.omniaiLastSuccessDay === clock(Date.now(), "Asia/Shanghai").day)) continue;
     state.sequence = {
       ...sequence,
       tasks: remaining,
@@ -392,7 +487,9 @@ async function startSequenceNext() {
     if (task === "agentrouter") return startRun(sequence.manual);
     if (task === "apikey") return startApikeyTask(sequence.manual);
     if (task === "chatflows") return startChatflowsTask(sequence.manual);
-    return startXingchiTask(sequence.manual);
+    if (task === "xingchi") return startXingchiTask(sequence.manual);
+    if (task === "freegg") return startFreeggTask(sequence.manual);
+    if (task === "omniai") return startOmniaiTask(sequence.manual);
   }
   state.sequence = null;
   await saveState(state);
@@ -425,6 +522,8 @@ async function processDueTasks() {
   else if (task === "apikey") await startApikeyTask(false);
   else if (task === "chatflows") await startChatflowsTask(false);
   else if (task === "xingchi") await startXingchiTask(false);
+  else if (task === "freegg") await startFreeggTask(false);
+  else if (task === "omniai") await startOmniaiTask(false);
 }
 
 async function prepared(message, sender) {
@@ -464,7 +563,9 @@ async function recover() {
   try { await chrome.tabs.get(state.run.tabId); tabExists = true; } catch {}
   if (!tabExists || Date.now() >= state.run.startedAt + RUN_TIMEOUT) {
     await finish(state.run.task === "xingchi" ? XINGCHI_INTERRUPTED
-      : { status: "needs_attention", message: "上次登录未完成，请手动重试；尚未确认领取积分" });
+      : state.run.task === "freegg" ? FREEGG_INTERRUPTED
+        : state.run.task === "omniai" ? OMNIAI_INTERRUPTED
+          : { status: "needs_attention", message: "上次登录未完成，请手动重试；尚未确认领取积分" });
     return;
   }
   if (state.run.task !== "agentrouter") {
@@ -498,9 +599,12 @@ async function handleMessage(message, sender) {
           time: result.settings.chatflowsTime < "12:00" ? "12:00" : result.settings.chatflowsTime,
           timeZone: "Asia/Shanghai"
         }) : Infinity,
-        result.settings.xingchiEnabled ? nextScheduledAt({ time: result.settings.xingchiTime, timeZone: "Asia/Shanghai" }) : Infinity
+        result.settings.xingchiEnabled ? nextScheduledAt({ time: result.settings.xingchiTime, timeZone: "Asia/Shanghai" }) : Infinity,
+        result.settings.freeggEnabled ? nextScheduledAt({ time: result.settings.freeggTime, timeZone: "Asia/Shanghai" }) : Infinity,
+        result.settings.omniaiEnabled ? nextScheduledAt({ time: result.settings.omniaiTime, timeZone: "Asia/Shanghai" }) : Infinity
       ];
-      return { ...result, nextAt: Math.min(...nextAt.filter(Number.isFinite)) || null };
+      const next = Math.min(...nextAt);
+      return { ...result, nextAt: Number.isFinite(next) ? next : null };
     }
     if (message.type === "SAVE_SETTINGS") {
       const settings = validateSettings(message.settings || {});
@@ -512,7 +616,7 @@ async function handleMessage(message, sender) {
     if (message.type === "FOCUS_TASK") return focusTask();
     if (message.type === "CANCEL") {
       const { state } = await data();
-      if (state.run) await finish({ status: "cancelled", message: "已停止本次任务，任务页面保留供查看" });
+      if (state.run) await finish({ status: "cancelled", message: `${state.run.task === "freegg" ? "FreeGG " : ""}已停止本次任务，任务页面保留供查看` });
       return { ok: true };
     }
     if (message.type === "CLEAR_LOGS") {
@@ -523,9 +627,48 @@ async function handleMessage(message, sender) {
   }
   const { state } = await data();
   if (!isTaskSender(sender, state.run)) return {};
+  if (state.run.task === "freegg") {
+    // Keep the FreeGG protocol separate from all API/OAuth branches.
+    if (Date.now() >= state.run.startedAt + RUN_TIMEOUT) return {};
+    if (message.type === "FREEGG_TASK_CONTEXT") {
+      return { runId: state.run.id, deadline: state.run.startedAt + RUN_TIMEOUT };
+    }
+    if (message.type !== "FREEGG_TASK_RESULT" || message.runId !== state.run.id) return {};
+    const result = resultForTask("freegg", message.result);
+    if (result.status === "page_refreshed") {
+      let tab;
+      try { tab = await chrome.tabs.get(state.run.tabId); } catch { return {}; }
+      const isOverview = url => {
+        try {
+          const parsed = new URL(url);
+          return parsed.origin === FREEGG_SITE && /^\/dashboard\/overview\/?$/.test(parsed.pathname);
+        } catch { return false; }
+      };
+      if (!isOverview(sender.url) || !isOverview(tab.url) || tab.status !== "complete" || tab.pendingUrl) return {};
+    }
+    await finish(result);
+    return { ok: true };
+  }
+  if (state.run.task === "omniai") {
+    if (Date.now() >= state.run.startedAt + RUN_TIMEOUT || !isOmniaiCheckinUrl(sender.url)) return {};
+    if (message.type === "OMNIAI_TASK_CONTEXT") {
+      let tab;
+      try { tab = await chrome.tabs.get(state.run.tabId); } catch { return {}; }
+      if (!isOmniaiCheckinUrl(tab.url) || tab.pendingUrl) return {};
+      return { runId: state.run.id, deadline: state.run.startedAt + RUN_TIMEOUT };
+    }
+    if (message.type !== "OMNIAI_TASK_RESULT" || message.runId !== state.run.id) return {};
+    let tab;
+    try { tab = await chrome.tabs.get(state.run.tabId); } catch { return {}; }
+    if (!isOmniaiCheckinUrl(tab.url) || tab.pendingUrl) return {};
+    await finish(resultForTask("omniai", message.result));
+    return { ok: true };
+  }
   if (message.type === "APIKEY_TASK_CONTEXT" && state.run.task === "apikey") return { runId: state.run.id };
   if (message.type === "CHATFLOWS_TASK_CONTEXT" && state.run.task === "chatflows") return { runId: state.run.id };
-  if (message.type === "XINGCHI_TASK_CONTEXT" && state.run.task === "xingchi") return { runId: state.run.id };
+  if (message.type === "XINGCHI_TASK_CONTEXT" && state.run.task === "xingchi") {
+    return { runId: state.run.id, deadline: state.run.startedAt + RUN_TIMEOUT };
+  }
   if (state.run.task === "agentrouter" &&
       !["AGENTROUTER_BALANCE", "TASK_CONTEXT", "PREPARED", "PREPARE_FAILED", "OAUTH_RESULT"].includes(message.type)) return {};
   if (state.run.task === "apikey" && !["APIKEY_TASK_CONTEXT", "APIKEY_RESULT"].includes(message.type)) return {};
@@ -604,11 +747,15 @@ chrome.alarms.onAlarm.addListener(alarm => {
       const deadline = state.run.startedAt + RUN_TIMEOUT;
       if (Date.now() < deadline) return chrome.alarms.create(ALARMS.timeout, { when: deadline });
       if (state.run.task === "xingchi") return finish(XINGCHI_INTERRUPTED);
+      if (state.run.task === "freegg") return finish(resultForTask("freegg", { status: "needs_attention" }));
+      if (state.run.task === "omniai") return finish(resultForTask("omniai", { status: "needs_attention" }));
       const message = state.run?.task === "apikey"
         ? "apikey.casa 等待签到页面响应超时；尚未确认奖励，请打开任务页面检查后重试"
         : state.run?.task === "chatflows"
           ? "ChatflowsAI 等待签到页面响应超时；尚未确认奖励，请打开任务页面检查后重试"
-          : "Agent Router 等待登录超时；尚未确认领取积分，请检查 GitHub 登录后重试";
+          : state.run?.task === "omniai"
+            ? "OmniAI 等待签到页面响应超时；尚未确认签到，请打开任务页面检查后重试"
+            : "Agent Router 等待登录超时；尚未确认领取积分，请检查 GitHub 登录后重试";
       return finish({ status: "needs_attention", message });
     }
     if ([ALARMS.daily, ALARMS.heartbeat, ALARMS.retry].includes(alarm.name)) {
@@ -624,12 +771,18 @@ chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
     if (state.run?.tabId === tabId) {
       if (!state.run.tabId) return;
       if (state.run.task === "xingchi" && removeInfo.isWindowClosing) return finish(XINGCHI_INTERRUPTED);
+      if (state.run.task === "freegg" && removeInfo.isWindowClosing) return finish(FREEGG_INTERRUPTED);
+      if (state.run.task === "omniai" && removeInfo.isWindowClosing) return finish(OMNIAI_INTERRUPTED);
       const message = state.run.task === "apikey"
         ? "apikey.casa 任务页面已关闭，尚未确认签到；可点击“立即执行”重试"
         : state.run.task === "chatflows"
           ? "ChatflowsAI 任务页面已关闭，尚未确认签到；可点击“立即执行”重试"
           : state.run.task === "xingchi"
             ? "星驰 API 任务页面已关闭，尚未确认签到；可点击“立即执行”重试"
+          : state.run.task === "freegg"
+            ? "FreeGG 任务页面已关闭，尚未确认概览页刷新；可点击“立即执行”重试"
+          : state.run.task === "omniai"
+            ? "OmniAI 任务页面已关闭，尚未确认签到；可点击“立即执行”重试"
           : "任务页面已关闭，尚未确认领取积分；可点击“立即执行”重试";
       await finish({ status: "needs_attention", message });
     } else if (state.pendingTabId === tabId) {

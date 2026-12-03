@@ -59,7 +59,7 @@ async function restoredWorker(context, startedAt) {
   const listeners = {};
   const event = key => ({ addListener(listener) { listeners[key] = listener; } });
   const stored = {
-    settings: { enabled: false, apikeyEnabled: false, chatflowsEnabled: false, xingchiEnabled: true, notify: false, autoClose: false },
+    settings: { enabled: false, apikeyEnabled: false, chatflowsEnabled: false, xingchiEnabled: true, freeggEnabled: false, omniaiEnabled: false, notify: false, autoClose: false },
     state: { ...saved, run: { id: "old-run", task: "xingchi", startedAt, tabId: 2 } }, logs: []
   };
   const opened = [];
@@ -119,7 +119,7 @@ async function runBridge(initial, submission) {
     methods.push(message.method);
     return message.method === "GET" ? { ok: true, body: { enabled: true, ...initial } } : submission;
   }
-  runInNewContext(bridge, { chrome: { runtime: { sendMessage } }, location: new URL(XINGCHI_SITE), localStorage: { getItem: () => "test-session" } });
+  runInNewContext(bridge, { chrome: { runtime: { sendMessage } }, location: new URL(XINGCHI_SITE), localStorage: { getItem: () => "test-session-token-1234567890" } });
   return { result: await completed, methods };
 }
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  SITE, CANONICAL, DEFAULT_SETTINGS, CALLBACK_RULE_ID, AGENTROUTER_QUOTA_PER_UNIT, clock, validateSettings,
+  SITE, CANONICAL, DEFAULT_SETTINGS, CALLBACK_RULE_ID, AGENTROUTER_QUOTA_PER_UNIT, clock, validateSettings, OMNIAI_SITE,
   nextScheduledAt, automaticRunDue, dailyTaskDue, pendingTaskSequence, nextDueTask,
   shouldContinueSequence, agentrouterBalanceNeedsRetry, resultForTask, callbackRule,
   validateAuthorization, loginResult, formatBalance, safeName
@@ -104,13 +104,31 @@ test("Xingchi has an independent Beijing schedule and defaults to 08:05", () => 
   assert.equal(settings.xingchiTime, "08:05");
   const before = Date.parse("2026-11-25T00:04:00Z");
   const due = Date.parse("2026-11-25T00:05:00Z");
+  assert.equal(OMNIAI_SITE, "https://sub.omniai.cc");
   assert.equal(dailyTaskDue(settings, {}, "xingchi", before), false);
   assert.equal(dailyTaskDue(settings, {}, "xingchi", due), true);
-  assert.equal(dailyTaskDue(settings, { xingchiLastSuccessDay: "2026-11-25" }, due), false);
+  assert.equal(dailyTaskDue(settings, { xingchiLastSuccessDay: "2026-11-25", freeggLastSuccessDay: "2026-11-25" }, "xingchi", due), false);
   assert.equal(dailyTaskDue({ ...settings, xingchiEnabled: false }, {}, "xingchi", due), false);
   assert.equal(validateSettings({ xingchiTime: "09:30" }).xingchiTime, "09:30");
   assert.throws(() => validateSettings({ xingchiTime: "25:00" }), /星驰 API/);
   assert.throws(() => validateSettings({ xingchiEnabled: "yes" }), /星驰 API/);
+});
+
+test("OmniAI has an independent Beijing schedule and is placed after FreeGG", () => {
+  const settings = validateSettings({});
+  const before = Date.parse("2026-11-25T00:04:00Z");
+  const due = Date.parse("2026-11-25T00:05:00Z");
+  assert.equal(settings.omniaiEnabled, true);
+  assert.equal(settings.omniaiTime, "08:05");
+  assert.equal(dailyTaskDue(settings, {}, "omniai", before), false);
+  assert.equal(dailyTaskDue(settings, {}, "omniai", due), true);
+  assert.equal(dailyTaskDue(settings, { omniaiLastSuccessDay: "2026-11-25" }, "omniai", due), false);
+  assert.equal(dailyTaskDue({ ...settings, omniaiEnabled: false }, {}, "omniai", due), false);
+  assert.deepEqual(pendingTaskSequence(settings, {}, Date.parse("2026-11-25T04:05:00Z")),
+    ["agentrouter", "apikey", "chatflows", "xingchi", "freegg", "omniai"]);
+  assert.throws(() => validateSettings({ omniaiEnabled: "yes" }), /OmniAI/);
+  assert.throws(() => validateSettings({ omniaiTime: "25:00" }), /OmniAI/);
+  assert.equal(validateSettings({ omniaiTime: "09:30" }).omniaiTime, "09:30");
 });
 
 test("manual apikey.casa runs do not count against the daily automatic retry cap", () => {
@@ -122,19 +140,19 @@ test("manual apikey.casa runs do not count against the daily automatic retry cap
 test("manual sequence runs Agent Router first and skips sites already completed today", () => {
   const settings = validateSettings({});
   const now = Date.parse("2026-11-25T04:05:00Z");
-  assert.deepEqual(pendingTaskSequence(settings, {}, now), ["agentrouter", "apikey", "chatflows", "xingchi"]);
-  assert.deepEqual(pendingTaskSequence(settings, { lastLoginDay: "2026-11-25" }, now), ["apikey", "chatflows", "xingchi"]);
-  assert.deepEqual(pendingTaskSequence(settings, { apikeyLastSuccessDay: "2026-11-25" }, now), ["agentrouter", "chatflows", "xingchi"]);
+  assert.deepEqual(pendingTaskSequence(settings, {}, now), ["agentrouter", "apikey", "chatflows", "xingchi", "freegg", "omniai"]);
+  assert.deepEqual(pendingTaskSequence(settings, { lastLoginDay: "2026-11-25" }, now), ["apikey", "chatflows", "xingchi", "freegg", "omniai"]);
+  assert.deepEqual(pendingTaskSequence(settings, { apikeyLastSuccessDay: "2026-11-25" }, now), ["agentrouter", "chatflows", "xingchi", "freegg", "omniai"]);
   assert.deepEqual(pendingTaskSequence(settings, {
-    lastLoginDay: "2026-11-25", apikeyLastSuccessDay: "2026-11-25", chatflowsLastSuccessDay: "2026-11-25", xingchiLastSuccessDay: "2026-11-25"
+    lastLoginDay: "2026-11-25", apikeyLastSuccessDay: "2026-11-25", chatflowsLastSuccessDay: "2026-11-25", xingchiLastSuccessDay: "2026-11-25", freeggLastSuccessDay: "2026-11-25", omniaiLastSuccessDay: "2026-11-25"
   }, now), []);
   assert.deepEqual(pendingTaskSequence(settings, {
-    lastLoginDay: "2026-11-25", apikeyLastSuccessDay: "2026-11-25", chatflowsLastSuccessDay: "2026-11-25", xingchiLastSuccessDay: "2026-11-25"
+    lastLoginDay: "2026-11-25", apikeyLastSuccessDay: "2026-11-25", chatflowsLastSuccessDay: "2026-11-25", xingchiLastSuccessDay: "2026-11-25", freeggLastSuccessDay: "2026-11-25", omniaiLastSuccessDay: "2026-11-25"
   }, now, { manual: false }), []);
-  assert.deepEqual(pendingTaskSequence({ ...settings, enabled: false, apikeyEnabled: false, chatflowsEnabled: false, xingchiEnabled: false }, {}, now), ["agentrouter", "apikey", "chatflows", "xingchi"]);
-  assert.deepEqual(pendingTaskSequence({ ...settings, enabled: false, apikeyEnabled: false, chatflowsEnabled: false, xingchiEnabled: false }, {}, now, { manual: false }), []);
+  assert.deepEqual(pendingTaskSequence({ ...settings, enabled: false, apikeyEnabled: false, chatflowsEnabled: false, xingchiEnabled: false, freeggEnabled: false, omniaiEnabled: false }, {}, now), ["agentrouter", "apikey", "chatflows", "xingchi", "freegg", "omniai"]);
+  assert.deepEqual(pendingTaskSequence({ ...settings, enabled: false, apikeyEnabled: false, chatflowsEnabled: false, xingchiEnabled: false, freeggEnabled: false, omniaiEnabled: false }, {}, now, { manual: false }), []);
   const beforeChatflowsOpening = Date.parse("2026-11-25T03:59:00Z");
-  assert.deepEqual(pendingTaskSequence(settings, {}, beforeChatflowsOpening), ["agentrouter", "apikey", "xingchi"]);
+  assert.deepEqual(pendingTaskSequence(settings, {}, beforeChatflowsOpening), ["agentrouter", "apikey", "xingchi", "freegg", "omniai"]);
 });
 
 test("automatic scheduler also prioritizes Agent Router when both sites are due", () => {
@@ -151,10 +169,10 @@ test("automatic scheduler also prioritizes Agent Router when both sites are due"
   }, now), "xingchi");
   assert.equal(nextDueTask(settings, {
     lastLoginDay: "2026-11-25", apikeyLastSuccessDay: "2026-11-25",
-    chatflowsLastSuccessDay: "2026-11-25", xingchiLastSuccessDay: "2026-11-25"
-  }, now), null);
+    chatflowsLastSuccessDay: "2026-11-25", xingchiLastSuccessDay: "2026-11-25", freeggLastSuccessDay: "2026-11-25"
+  }, now), "omniai");
   const late = Date.parse("2026-11-25T13:00:00Z");
-  assert.deepEqual(pendingTaskSequence(settings, { lastLoginDay: "2026-11-25", apikeyLastSuccessDay: "2026-11-25" }, late, { manual: false }), ["chatflows", "xingchi"]);
+  assert.deepEqual(pendingTaskSequence(settings, { lastLoginDay: "2026-11-25", apikeyLastSuccessDay: "2026-11-25" }, late, { manual: false }), ["chatflows", "xingchi", "freegg", "omniai"]);
 });
 
 test("attention, login prompts, and cancellation pause a manual sequence", () => {
@@ -199,6 +217,20 @@ test("Xingchi maps server-confirmed 300 quota and today's already-claimed status
     userId: null, amount: 300, balance: null, balanceDelta: null
   });
   assert.equal(resultForTask("xingchi", { status: "needs_login" }).status, "needs_login");
+});
+
+test("OmniAI maps only bounded confirmed reward and already-claimed data", () => {
+  assert.deepEqual(resultForTask("omniai", { status: "rewarded", amount: 27, balance: 527, message: "secret", token: "secret" }), {
+    status: "rewarded", message: "OmniAI 签到成功，已领取 $27.00", amount: 27, balance: 527
+  });
+  assert.deepEqual(resultForTask("omniai", { status: "already_checked_in", amount: 27, balance: 527 }), {
+    status: "already_checked_in", message: "OmniAI 今天已签到，今日领取 $27.00", amount: 27, balance: 527
+  });
+  assert.deepEqual(resultForTask("omniai", { status: "rewarded", amount: -1, balance: Infinity }), {
+    status: "rewarded", message: "OmniAI 签到成功", amount: null, balance: null
+  });
+  assert.equal(resultForTask("omniai", { status: "unknown", token: "secret" }).status, "error");
+  assert.equal(shouldContinueSequence(resultForTask("omniai", { status: "already_checked_in" })), true);
 });
 
 test("reward status depends on an actual OAuth login result and the true checked_in value", () => {
