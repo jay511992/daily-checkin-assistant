@@ -29,7 +29,7 @@ export async function createBridge({ token = OLD_TOKEN, url = "https://xingchiap
     return { ok: true };
   }
   runInNewContext(source, {
-    chrome: { runtime: { sendMessage } }, location: state.location,
+    chrome: { runtime: { onMessage: { addListener() {} }, sendMessage } }, location: state.location,
     localStorage: { getItem: key => key === "auth_token" ? state.token : null },
     Date: { now: () => state.now },
     setTimeout(callback, delay) { state.timers.push({ callback, at: state.now + delay }); }

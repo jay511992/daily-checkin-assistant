@@ -1,4 +1,13 @@
 (() => {
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (window.top !== window || location.origin !== "https://ai.chatflowsai.com" ||
+        message?.type !== "CAPTURE_PROTOCOL_ACCOUNT_TOKEN" || message.site !== "chatflows") return;
+    try {
+      const token = localStorage.getItem("auth_token");
+      if (typeof token === "string" && token.length >= 20 && token.length <= 8192) sendResponse({ token });
+    } catch {}
+  });
+
   let runId = null;
   let finished = false;
   let busy = false;

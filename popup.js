@@ -9,6 +9,13 @@ const BEIJING_TIME_ZONE = "Asia/Shanghai";
 const taskNames = {
   agentrouter: "Agent Router", apikey: "apikey.casa", chatflows: "ChatflowsAI", xingchi: "星驰 API", freegg: "FreeGG", omniai: "OmniAI"
 };
+const accountSites = ["apikey", "chatflows", "xingchi", "omniai"];
+const accountSiteNames = { apikey: "apikey.casa", chatflows: "ChatflowsAI", xingchi: "星驰 API", omniai: "OmniAI" };
+const accountStatusLabels = {
+  rewarded: "签到成功", already_checked_in: "今日已签到", needs_login: "需要重新登录",
+  needs_attention: "需要人工处理", unavailable: "站点暂不可签到", error: "结果未确认", interrupted: "上次签到未确认",
+  cancelled: "本次已停止"
+};
 const labels = {
   rewarded: "积分已到账", logged_in: "已完成登录", unconfirmed: "领取结果待确认",
   error: "执行失败", needs_attention: "需要处理", cancelled: "任务已停止"
@@ -39,7 +46,77 @@ function dateTime(value, timeZone = snapshot?.settings.timeZone || BEIJING_TIME_
   }).format(new Date(value));
 }
 
+function accountResultText(account, state, now = Date.now()) {
+  const result = state?.lastResult;
+  if (!result) return "等待首次签到";
+  const success = result.status === "rewarded" || result.status === "already_checked_in";
+  const successDay = state.lastSuccessDay ?? (result.at ? clock(result.at, BEIJING_TIME_ZONE).day : null);
+  const confirmedToday = success && successDay === clock(now, BEIJING_TIME_ZONE).day;
+  const label = result.status === "already_checked_in" && !confirmedToday ? "上次已签到"
+    : result.status === "rewarded" && !confirmedToday ? "上次签到成功"
+      : accountStatusLabels[result.status] || "签到结果待确认";
+  const parts = [label];
+  if (success && !confirmedToday && typeof result.amount === "number") {
+    parts.push("上次奖励已过期");
+  } else if (result.status === "rewarded" && typeof result.amount === "number") {
+    const amount = account.site === "xingchi" && Number.isInteger(result.amount)
+      ? String(result.amount) : result.amount.toFixed(2);
+    const reward = account.site === "apikey" || account.site === "omniai"
+      ? `$${amount}` : `+${amount} 额度`;
+    parts.push(`奖励 ${reward}`);
+  }
+  if (success && !confirmedToday && typeof result.balance === "number") {
+    parts.push("余额需重新确认");
+  } else if (success && typeof result.balance === "number") {
+    const balance = account.site === "chatflows" || account.site === "xingchi"
+      ? `${result.balance} 额度` : `$${result.balance.toFixed(2)}`;
+    parts.push(`余额 ${balance}`);
+  }
+  if (result.at) parts.push(dateTime(result.at, BEIJING_TIME_ZONE));
+  return parts.join(" · ");
+}
+
+function renderAccounts(now = Date.now()) {
+  for (const site of accountSites) {
+    const list = $(`${site}-accounts`);
+    list.replaceChildren();
+    const accounts = snapshot.accounts.filter(account => account.site === site);
+    for (const account of accounts) {
+      const currentRun = snapshot.state.run?.stage === "protocol" && snapshot.state.run.accountId === account.id;
+      const row = document.createElement("div");
+      row.className = "account-row";
+      const name = document.createElement("span");
+      name.className = "account-row-name";
+      name.textContent = account.name;
+      const status = document.createElement("span");
+      status.className = "account-row-result";
+      status.textContent = currentRun ? "正在签到" : accountResultText(account, snapshot.accountStates[account.id], now);
+      const remove = document.createElement("button");
+      remove.className = "account-row-remove";
+      remove.type = "button";
+      remove.textContent = "移除";
+      remove.addEventListener("click", () => act(remove, async () => {
+        const result = await request({ type: "REMOVE_ACCOUNT", accountId: account.id });
+        $("feedback").textContent = result.message || `${accountSiteNames[site]}账号已移除`;
+      }));
+      row.append(name, status, remove);
+      list.append(row);
+    }
+  }
+}
+
 function renderXingchi(now) {
+  const accounts = snapshot.accounts.filter(account => account.site === "xingchi");
+  const run = snapshot.state.run;
+  if (accounts.length > 0) {
+    const active = run?.stage === "protocol" && run.task === "xingchi";
+    $("xingchi-status-message").textContent = active
+      ? `正在签到 ${accounts.find(account => account.id === run.accountId)?.name || "账号"}…`
+      : `已配置 ${accounts.length} 个账号 · 结果见账号记录`;
+    $("xingchi-status-dot").style.background = active ? "#3566df" : "#8792a7";
+    $("xingchi-last-balance").textContent = "";
+    return;
+  }
   const { message, color, rewardText, rewardAt } = xingchiDisplay(snapshot.state, now);
   $("xingchi-status-message").textContent = message;
   $("xingchi-status-dot").style.background = color;
@@ -77,12 +154,15 @@ function renderFreegg(now) {
 }
 
 function omniaiRunMessage(run) {
+  if (run.stage === "protocol") return "正在检查多账号签到状态…";
   return run.attentionShown ? "请打开 OmniAI 任务页面，检查登录或验证。"
     : "正在检查 OmniAI 今日签到状态，如未登录请在任务页面登录。";
 }
 
 function renderOmniai(now) {
   const { state } = snapshot;
+  const accounts = snapshot.accounts.filter(account => account.site === "omniai");
+  const protocolRun = state.run?.stage === "protocol" && state.run.task === "omniai";
   const result = state.omniaiLastResult;
   const confirmed = result?.status === "rewarded" || result?.status === "already_checked_in";
   const confirmedAt = confirmed ? result.at ?? state.omniaiLastSuccessAt : null;
@@ -90,10 +170,17 @@ function renderOmniai(now) {
   const confirmedToday = confirmedDay === clock(now, BEIJING_TIME_ZONE).day;
   let message = "暂无签到记录。首次执行时请在 OmniAI 页面登录。";
   let color = "#b77714";
-  if (state.run?.task === "omniai") {
+  if (protocolRun) {
+    const account = accounts.find(item => item.id === state.run.accountId);
+    message = account ? `正在签到 ${account.name}…` : omniaiRunMessage(state.run);
+    color = "#3566df";
+  } else if (state.run?.task === "omniai") {
     message = omniaiRunMessage(state.run);
     if (!state.run.attentionShown) color = "#3566df";
-  } else if (confirmed) {
+  } else if (accounts.length > 0) {
+    message = `已配置 ${accounts.length} 个账号 · 结果见账号记录`;
+    color = "#8792a7";
+  } else if (confirmed && accounts.length === 0) {
     message = confirmedToday ? "OmniAI 今日已签到" : "OmniAI 上次已签到";
     color = confirmedToday ? "#16836a" : "#9aa6bd";
   } else if (result) {
@@ -102,10 +189,10 @@ function renderOmniai(now) {
   $("omniai-status-message").textContent = message;
   $("omniai-status-dot").style.background = color;
   const record = $("omniai-last-checkin");
-  record.hidden = !confirmed;
+  record.hidden = accounts.length > 0 || !confirmed;
   const amount = result?.amount;
   const balance = result?.balance;
-  record.textContent = confirmed ? [
+  record.textContent = accounts.length === 0 && confirmed ? [
     typeof amount === "number" ? `${confirmedToday ? "今日领取" : "上次确认奖励"} $${amount.toFixed(2)}` : "站点未返回奖励金额",
     typeof balance === "number" ? `${confirmedToday ? "余额" : "上次确认余额"} $${balance.toFixed(2)}` : "",
     confirmedAt ? dateTime(confirmedAt, BEIJING_TIME_ZONE) : ""
@@ -117,6 +204,7 @@ function renderDailyStatuses() {
   renderXingchi(now);
   renderFreegg(now);
   renderOmniai(now);
+  renderAccounts(now);
   clearTimeout(dailyStatusTimer);
   const midnight = nextScheduledAt({ time: "00:00", timeZone: BEIJING_TIME_ZONE }, now);
   dailyStatusTimer = setTimeout(renderDailyStatuses, midnight - now);
@@ -124,6 +212,8 @@ function renderDailyStatuses() {
 
 async function render() {
   snapshot = await request({ type: "SNAPSHOT" });
+  snapshot.accounts = Array.isArray(snapshot.accounts) ? snapshot.accounts : [];
+  snapshot.accountStates = snapshot.accountStates && typeof snapshot.accountStates === "object" ? snapshot.accountStates : {};
   const { settings, state, logs, nextAt } = snapshot;
   const running = Boolean(state.run);
   const result = state.lastResult;
@@ -158,30 +248,47 @@ async function render() {
     : agentrouterBalance?.deltaLabel
       ? `较上次记录变化：${agentrouterBalance.deltaLabel}`
       : "余额变化：等待下次登录对照";
-  $("apikey-status-message").textContent = state.run?.task === "apikey"
-    ? "正在登录并提交每日签到…"
-    : state.apikeyLastResult?.message || apikeyLabels[state.apikeyLastResult?.status] || "首次执行时请在 apikey.casa 页面手动登录";
+  $("apikey-status-message").textContent = state.run?.stage === "protocol" && state.run.task === "apikey"
+    ? `正在签到 ${snapshot.accounts.find(account => account.id === state.run.accountId)?.name || "账号"}…`
+    : state.run?.task === "apikey"
+      ? "正在登录并提交每日签到…"
+    : snapshot.accounts.some(account => account.site === "apikey")
+      ? `已配置 ${snapshot.accounts.filter(account => account.site === "apikey").length} 个账号 · 结果见账号记录`
+      : state.apikeyLastResult?.message || apikeyLabels[state.apikeyLastResult?.status] || "首次执行时请在 apikey.casa 页面手动登录";
+  const apikeyAccountCount = snapshot.accounts.filter(account => account.site === "apikey").length;
   $("apikey-status-dot").style.background = state.run?.task === "apikey" ? "#3566df"
+    : apikeyAccountCount > 0 ? "#8792a7"
     : state.apikeyLastResult?.status === "rewarded" || state.apikeyLastResult?.status === "already_checked_in" ? "#16836a" : "#b77714";
   const balance = state.apikeyBalance;
-  $("apikey-last-balance").textContent = balance
+  $("apikey-last-balance").textContent = snapshot.accounts.some(account => account.site === "apikey") ? ""
+    : balance
     ? `apikey.casa 余额：$${balance.value.toFixed(2)} · ${dateTime(balance.at, "Asia/Shanghai")}${balance.delta === null ? "" : ` · 变化 ${balance.delta >= 0 ? "+" : "−"}$${Math.abs(balance.delta).toFixed(2)}`}`
     : "apikey.casa 余额：签到后显示";
   const chatflowsResult = state.chatflowsLastResult;
-  $("chatflows-status-message").textContent = state.run?.task === "chatflows"
-    ? "正在查询签到状态；如未登录会等待你在页面内登录。"
-    : chatflowsResult?.message || chatflowsLabels[chatflowsResult?.status] || "首次执行时请在 ChatflowsAI 页面手动登录";
+  $("chatflows-status-message").textContent = state.run?.stage === "protocol" && state.run.task === "chatflows"
+    ? `正在签到 ${snapshot.accounts.find(account => account.id === state.run.accountId)?.name || "账号"}…`
+    : state.run?.task === "chatflows" ? "正在查询签到状态；如未登录会等待你在页面内登录。"
+    : snapshot.accounts.some(account => account.site === "chatflows")
+      ? `已配置 ${snapshot.accounts.filter(account => account.site === "chatflows").length} 个账号 · 结果见账号记录`
+      : chatflowsResult?.message || chatflowsLabels[chatflowsResult?.status] || "首次执行时请在 ChatflowsAI 页面手动登录";
+  const chatflowsAccountCount = snapshot.accounts.filter(account => account.site === "chatflows").length;
   $("chatflows-status-dot").style.background = state.run?.task === "chatflows" ? "#3566df"
+    : chatflowsAccountCount > 0 ? "#8792a7"
     : chatflowsResult?.status === "rewarded" || chatflowsResult?.status === "already_checked_in" ? "#16836a" : "#b77714";
   const chatflowsBalance = state.chatflowsBalance;
-  $("chatflows-last-balance").textContent = chatflowsBalance
+  $("chatflows-last-balance").textContent = snapshot.accounts.some(account => account.site === "chatflows") ? ""
+    : chatflowsBalance
     ? `ChatflowsAI 余额：${chatflowsBalance.value.toFixed(2)} 额度 · ${dateTime(chatflowsBalance.at, "Asia/Shanghai")}${chatflowsBalance.amount === null ? "" : ` · 本次奖励 +${chatflowsBalance.amount}`}`
     : "ChatflowsAI 余额：签到状态确认后显示";
   renderDailyStatuses();
-  $("run").textContent = running
+  const protocolRunning = state.run?.stage === "protocol";
+  $("run").textContent = protocolRunning ? "正在逐个签到"
+    : running
     ? `查看当前任务${state.sequence?.current ? `（${state.sequence.currentStep}/${state.sequence.total} ${taskNames[state.sequence.current] ?? taskName}）` : ""}`
     : "立即执行";
-  $("open-task").hidden = !running && typeof state.pendingTabId !== "number";
+  $("run").disabled = protocolRunning;
+  const taskTabId = running ? state.run.tabId : state.pendingTabId;
+  $("open-task").hidden = typeof taskTabId !== "number";
   $("cancel").hidden = !running;
   if (!dirty) {
     $("enabled").checked = settings.enabled;
@@ -215,6 +322,21 @@ async function render() {
     $("logs").append(item);
   }
   if (!logs.length) $("logs").textContent = "暂无执行记录";
+}
+
+for (const site of accountSites) {
+  const addButton = $(`${site}-add-account`);
+  addButton.addEventListener("click", () => act(addButton, async () => {
+    const nameField = $(`${site}-account-name`);
+    const name = nameField.value.trim();
+    if (!name) {
+      nameField.focus();
+      throw new Error("请填写账号名称");
+    }
+    const result = await request({ type: "ADD_ACCOUNT", site, name });
+    nameField.value = "";
+    $("feedback").textContent = result.message || `${accountSiteNames[site]}账号已添加`;
+  }));
 }
 
 async function act(button, work) {
@@ -256,7 +378,7 @@ $("clear-logs").addEventListener("click", event => {
   void act($("clear-logs"), () => request({ type: "CLEAR_LOGS" }));
 });
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && ["settings", "state", "logs"].some(key => key in changes)) {
+  if (area === "local" && ["settings", "state", "logs", "accounts", "accountStates"].some(key => key in changes)) {
     void render().catch(() => {});
   }
 });

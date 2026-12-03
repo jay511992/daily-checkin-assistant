@@ -33,14 +33,26 @@
       <div class="status-top"><span>apikey.casa</span><span id="apikey-status-dot"></span></div>
       <p id="apikey-status-message">首次执行时请在任务页手动登录</p>
       <div class="meta" id="apikey-last-balance"></div>
+      <div class="account-manager" data-account-site="apikey">
+        <div id="apikey-accounts" class="account-list" aria-live="polite"></div>
+        <div class="account-add"><label class="visually-hidden" for="apikey-account-name">apikey.casa 账号名称</label><input id="apikey-account-name" type="text" maxlength="48" placeholder="账号名称" autocomplete="off"><button id="apikey-add-account" type="button">添加账号</button></div>
+      </div>
       <div class="divider"></div>
       <div class="status-top"><span>ChatflowsAI</span><span id="chatflows-status-dot"></span></div>
       <p id="chatflows-status-message">首次执行时请在任务页手动登录</p>
       <div class="meta" id="chatflows-last-balance"></div>
+      <div class="account-manager" data-account-site="chatflows">
+        <div id="chatflows-accounts" class="account-list" aria-live="polite"></div>
+        <div class="account-add"><label class="visually-hidden" for="chatflows-account-name">ChatflowsAI 账号名称</label><input id="chatflows-account-name" type="text" maxlength="48" placeholder="账号名称" autocomplete="off"><button id="chatflows-add-account" type="button">添加账号</button></div>
+      </div>
       <div class="divider"></div>
       <div class="status-top"><span>星驰 API</span><span id="xingchi-status-dot"></span></div>
       <p id="xingchi-status-message">首次执行时请先在星驰 API 页面登录</p>
       <div class="meta" id="xingchi-last-balance"></div>
+      <div class="account-manager" data-account-site="xingchi">
+        <div id="xingchi-accounts" class="account-list" aria-live="polite"></div>
+        <div class="account-add"><label class="visually-hidden" for="xingchi-account-name">星驰 API 账号名称</label><input id="xingchi-account-name" type="text" maxlength="48" placeholder="账号名称" autocomplete="off"><button id="xingchi-add-account" type="button">添加账号</button></div>
+      </div>
     </section>
     <section class="status freegg-status" aria-labelledby="freegg-status-label" aria-live="polite">
       <div class="status-top"><h2 id="freegg-status-label">FreeGG</h2><span id="freegg-status-dot" aria-hidden="true"></span></div>
@@ -51,6 +63,10 @@
       <div class="status-top"><h2 id="omniai-status-label">OmniAI</h2><span id="omniai-status-dot" aria-hidden="true"></span></div>
       <p id="omniai-status-message">正在读取 OmniAI 状态…</p>
       <div class="meta" id="omniai-last-checkin" hidden></div>
+      <div class="account-manager" data-account-site="omniai">
+        <div id="omniai-accounts" class="account-list" aria-live="polite"></div>
+        <div class="account-add"><label class="visually-hidden" for="omniai-account-name">OmniAI 账号名称</label><input id="omniai-account-name" type="text" maxlength="48" placeholder="账号名称" autocomplete="off"><button id="omniai-add-account" type="button">添加账号</button></div>
+      </div>
     </section>
     <div class="actions">
       <button id="run" class="primary" type="button">立即执行</button>
@@ -68,17 +84,17 @@
       <div class="time-row">
         <label>apikey.casa 时间（北京时间）<input id="apikey-time" type="time" required></label>
       </div>
-      <p class="security-note">首次在 apikey.casa 任务页面手动登录，后续由浏览器复用该站登录状态；扩展不读取或保存密码、Cookie。</p>
+      <p class="security-note">多账号：在已登录的 apikey.casa 页面添加账号；令牌只保存在本机扩展存储。未添加账号时，仍沿用原单账号任务页流程。</p>
       <label class="toggle-row"><span>ChatflowsAI 每天自动签到</span><input id="chatflows-enabled" type="checkbox" role="switch"></label>
       <div class="time-row">
         <label>ChatflowsAI 时间（北京时间，12:00 起）<input id="chatflows-time" type="time" min="12:00" required></label>
       </div>
-      <p class="security-note">首次请在 ChatflowsAI 页面手动登录，扩展在该站页面内复用登录会话。</p>
+      <p class="security-note">多账号：在已登录的 ChatflowsAI 页面添加账号；令牌只保存在本机扩展存储。未添加账号时，仍沿用原单账号任务页流程。</p>
       <label class="toggle-row"><span>星驰 API 每天自动签到</span><input id="xingchi-enabled" type="checkbox" role="switch"></label>
       <div class="time-row">
         <label>星驰 API 时间（北京时间）<input id="xingchi-time" type="time" required></label>
       </div>
-      <p class="security-note">首次请在星驰 API 仪表盘登录；签到前会检查今日状态，只在未签到时提交。</p>
+      <p class="security-note">多账号：在已登录的星驰 API 仪表盘添加账号；签到前逐个检查今日状态，只对未签到账号提交。</p>
       <label class="toggle-row"><span>FreeGG 每天自动签到</span><input id="freeggEnabled" type="checkbox" role="switch"></label>
       <div class="time-row">
         <label>FreeGG 时间（北京时间）<input id="freeggTime" type="time" required></label>
@@ -87,7 +103,7 @@
       <div class="time-row">
         <label>OmniAI 时间（北京时间）<input id="omniaiTime" type="time" required></label>
       </div>
-      <p class="security-note">首次使用请在 OmniAI 页面登录；签到结果和余额以站点返回的信息为准。</p>
+      <p class="security-note">多账号：在已登录的 OmniAI 页面添加账号；签到前逐个检查今日状态，只对可签到账号提交。</p>
       <label class="check-row"><input id="auto-close" type="checkbox"><span>完成后关闭任务标签页</span></label>
       <label class="check-row"><input id="notify" type="checkbox"><span>显示结果与待处理通知</span></label>
       <button id="save" type="button" class="save">保存设置</button>
@@ -97,7 +113,7 @@
       <summary>最近记录 <button id="clear-logs" type="button" class="text-button">清空</button></summary>
       <ol id="logs"></ol>
     </details>
-    <p class="note">点击“立即执行”后会依次处理 Agent Router、apikey.casa、ChatflowsAI、星驰 API、FreeGG、OmniAI。当天已完成的站点会跳过。首次使用请在任务页面手动登录或授权。定时执行时浏览器需保持运行。错过时间后会在浏览器启动时补执行。</p>
+    <p class="note">添加多账号时，先在对应站点登录并打开账号页面，再将该标签页切到前台后添加；扩展会验证登录状态，并仅在本机扩展存储中保留账号令牌。签到按站点顺序逐个处理已添加账号，不打开签到任务页。定时执行时 Edge 需保持运行。</p>
   </main>
   <script type="module" src="popup.js"></script>
 </body>

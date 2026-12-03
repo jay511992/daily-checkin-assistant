@@ -1,5 +1,14 @@
 (() => {
-  if (window.top !== window || location.origin !== "https://sub.omniai.cc" || !/^\/checkin\/?$/.test(location.pathname)) return;
+  if (window.top !== window || location.origin !== "https://sub.omniai.cc") return;
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (window.top !== window || location.origin !== "https://sub.omniai.cc" ||
+        message?.type !== "CAPTURE_PROTOCOL_ACCOUNT_TOKEN" || message.site !== "omniai") return;
+    try {
+      const token = localStorage.getItem("auth_token");
+      if (typeof token === "string" && token.length >= 20 && token.length <= 8192) sendResponse({ token });
+    } catch {}
+  });
+  if (!/^\/checkin\/?$/.test(location.pathname)) return;
   let runId = null;
   let finished = false;
   const send = message => chrome.runtime.sendMessage(message);

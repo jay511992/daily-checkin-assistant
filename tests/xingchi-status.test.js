@@ -119,7 +119,7 @@ async function runBridge(initial, submission) {
     methods.push(message.method);
     return message.method === "GET" ? { ok: true, body: { enabled: true, ...initial } } : submission;
   }
-  runInNewContext(bridge, { chrome: { runtime: { sendMessage } }, location: new URL(XINGCHI_SITE), localStorage: { getItem: () => "test-session-token-1234567890" } });
+  runInNewContext(bridge, { chrome: { runtime: { onMessage: { addListener() {} }, sendMessage } }, location: new URL(XINGCHI_SITE), localStorage: { getItem: () => "test-session-token-1234567890" } });
   return { result: await completed, methods };
 }
 

@@ -26,7 +26,7 @@ export async function createOmniaiBridge({
       const http = path === "/api/checkin/status" ? state.statusHttp : state.claimHttp;
       return response(http, { code: http >= 200 && http < 300 ? 0 : http, data: payload });
     },
-    chrome: { runtime: { async sendMessage(message) {
+    chrome: { runtime: { onMessage: { addListener() {} }, async sendMessage(message) {
       const copy = structuredClone(message);
       state.messages.push(copy);
       if (message.type === "OMNIAI_TASK_RESULT") state.results.push(copy.result);

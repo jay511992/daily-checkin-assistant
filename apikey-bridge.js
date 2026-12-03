@@ -1,4 +1,17 @@
 (() => {
+  const captureToken = message => {
+    if (window.top !== window || location.origin !== "https://apikey.casa" ||
+        message?.type !== "CAPTURE_PROTOCOL_ACCOUNT_TOKEN" || message.site !== "apikey") return undefined;
+    try {
+      const token = localStorage.getItem("auth_token");
+      return typeof token === "string" && token.length >= 20 && token.length <= 8192 ? { token } : undefined;
+    } catch { return undefined; }
+  };
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    const result = captureToken(message);
+    if (result) sendResponse(result);
+  });
+
   let runId = null;
   let checked = false;
   let busy = false;

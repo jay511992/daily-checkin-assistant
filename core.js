@@ -145,22 +145,48 @@ export function agentrouterBalanceNeedsRetry(state, day) {
   return state.agentrouterBalanceErrorDay === day;
 }
 
-export function pendingTaskSequence(settings, state, now = Date.now(), { manual = true } = {}) {
+function accountDueState(accountState, task, run) {
+  return {
+    [`${task}LastSuccessDay`]: accountState.lastSuccessDay,
+    [`${task}BlockedDay`]: accountState.blockedDay,
+    [`${task}AttemptDay`]: accountState.attemptDay,
+    [`${task}AutomaticAttempts`]: accountState.automaticAttempts,
+    [`${task}RetryAt`]: accountState.retryAt,
+    run
+  };
+}
+
+function protocolAccountsFor(accounts, site) {
+  return accounts.filter(account => account.site === site);
+}
+
+export function pendingTaskSequence(settings, state, now = Date.now(), { manual = true, accounts = [], accountStates = {} } = {}) {
   const tasks = [];
   const agentrouterDay = clock(now, settings.timeZone).day;
   const agentrouterPending = state.lastLoginDay !== agentrouterDay || agentrouterBalanceNeedsRetry(state, agentrouterDay);
   if (agentrouterPending && (manual || dailyTaskDue(settings, state, "agentrouter", now))) tasks.push("agentrouter");
   const beijingDay = clock(now, "Asia/Shanghai").day;
-  if (state.apikeyLastSuccessDay !== beijingDay && (manual || dailyTaskDue(settings, state, "apikey", now))) tasks.push("apikey");
+  const appendProtocolOrLegacy = (task, extra = true) => {
+    if (!extra) return;
+    const configured = protocolAccountsFor(accounts, task);
+    if (configured.length) {
+      for (const account of configured) {
+        const accountState = accountStates[account.id] || {};
+        if (accountState.lastSuccessDay === beijingDay) continue;
+        if (!manual && !dailyTaskDue(settings, accountDueState(accountState, task, state.run), task, now)) continue;
+        tasks.push({ task, accountId: account.id });
+      }
+      return;
+    }
+    if (state[`${task}LastSuccessDay`] !== beijingDay && (manual || dailyTaskDue(settings, state, task, now))) tasks.push(task);
+  };
+  appendProtocolOrLegacy("apikey");
   const afterChatflowsOpening = clock(now, "Asia/Shanghai").minutes >= 12 * 60;
-  if (state.chatflowsLastSuccessDay !== beijingDay && afterChatflowsOpening &&
-      (manual || dailyTaskDue(settings, state, "chatflows", now))) tasks.push("chatflows");
-  if ((manual || settings.xingchiEnabled) && state.xingchiLastSuccessDay !== beijingDay &&
-      (manual || dailyTaskDue(settings, state, "xingchi", now))) tasks.push("xingchi");
+  appendProtocolOrLegacy("chatflows", afterChatflowsOpening);
+  if (manual || settings.xingchiEnabled) appendProtocolOrLegacy("xingchi");
   if (state.freeggLastSuccessDay !== beijingDay &&
       (manual || dailyTaskDue(settings, state, "freegg", now))) tasks.push("freegg");
-  if (state.omniaiLastSuccessDay !== beijingDay &&
-      (manual || dailyTaskDue(settings, state, "omniai", now))) tasks.push("omniai");
+  appendProtocolOrLegacy("omniai");
   return tasks;
 }
 

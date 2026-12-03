@@ -8,6 +8,7 @@ const popup = await readFile(new URL("../popup.html", import.meta.url), "utf8");
 const apikeyBridge = await readFile(new URL("../apikey-bridge.js", import.meta.url), "utf8");
 const chatflowsBridge = await readFile(new URL("../chatflows-bridge.js", import.meta.url), "utf8");
 const xingchiBridge = await readFile(new URL("../xingchi-bridge.js", import.meta.url), "utf8");
+const omniaiBridge = await readFile(new URL("../omniai-bridge.js", import.meta.url), "utf8");
 
 test("Chrome manifest is MV3 with only the target site host permissions", () => {
   assert.equal(manifest.manifest_version, 3);
@@ -32,9 +33,28 @@ test("page observation and extension bridge only run on the intended site", () =
   assert.equal(manifest.content_scripts[4].js[0], "xingchi-bridge.js");
 });
 
+test("protocol account capture stays in isolated bridges limited to the four declared HTTPS origins", () => {
+  const captures = [
+    ["apikey", "apikey-bridge.js", "https://apikey.casa/*", apikeyBridge],
+    ["chatflows", "chatflows-bridge.js", "https://ai.chatflowsai.com/*", chatflowsBridge],
+    ["xingchi", "xingchi-bridge.js", "https://xingchiapi.com/*", xingchiBridge],
+    ["omniai", "omniai-bridge.js", "https://sub.omniai.cc/*", omniaiBridge]
+  ];
+  for (const [site, scriptName, match, source] of captures) {
+    const entry = manifest.content_scripts.find(script => script.js.includes(scriptName));
+    assert.deepEqual(entry.matches, [match], `${site} should only receive its own site bridge`);
+    assert.notEqual(entry.world, "MAIN", `${site} account capture must use the extension isolated world`);
+    assert.notEqual(entry.all_frames, true, `${site} token capture must remain in the top frame`);
+    assert.match(source, /chrome\.runtime\.onMessage\.addListener/);
+    assert.match(source, /CAPTURE_PROTOCOL_ACCOUNT_TOKEN/);
+  }
+  assert.deepEqual(manifest.permissions, ["alarms", "storage", "notifications", "declarativeNetRequestWithHostAccess"]);
+  assert.equal("cookies" in manifest.permissions, false);
+});
+
 test("popup exposes one ordered run button without a separate apikey action", () => {
   assert.match(popup, /id="run"[^>]*>立即执行</);
-  assert.match(popup, /Agent Router、apikey\.casa、ChatflowsAI、星驰 API/);
+  assert.match(popup, /按站点顺序逐个处理已添加账号/);
   assert.match(popup, /id="chatflows-enabled"/);
   assert.match(popup, /id="chatflows-time"/);
   assert.match(popup, /min="12:00"/);
@@ -114,7 +134,7 @@ test("FreeGG uses only its isolated top-frame DOM bridge with no API or credenti
   const bridge = await readFile(new URL("../freegg-bridge.js", import.meta.url), "utf8");
   const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
   const script = manifest.content_scripts.find(entry => entry.js.includes("freegg-bridge.js"));
-  assert.equal(manifest.version, "1.14.0");
+  assert.equal(manifest.version, "1.15.0");
   assert.equal(pkg.version, manifest.version);
   assert.deepEqual(script.matches, [`${FREEGG_SITE}/*`]);
   assert.equal(script.run_at, "document_start");

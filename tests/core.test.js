@@ -155,6 +155,84 @@ test("manual sequence runs Agent Router first and skips sites already completed 
   assert.deepEqual(pendingTaskSequence(settings, {}, beforeChatflowsOpening), ["agentrouter", "apikey", "xingchi", "freegg", "omniai"]);
 });
 
+test("protocol accounts expand in site and registration order without legacy site tasks", () => {
+  const settings = validateSettings({});
+  const now = Date.parse("2026-11-25T04:05:00Z");
+  const accounts = [
+    { id: "omni-1", site: "omniai" },
+    { id: "chat-1", site: "chatflows" },
+    { id: "api-1", site: "apikey" },
+    { id: "chat-2", site: "chatflows" },
+    { id: "xing-1", site: "xingchi" }
+  ];
+  const tasks = pendingTaskSequence(settings, {
+    lastLoginDay: "2026-11-25",
+    apikeyLastSuccessDay: "2026-11-25",
+    chatflowsLastSuccessDay: "2026-11-25",
+    xingchiLastSuccessDay: "2026-11-25",
+    freeggLastSuccessDay: "2026-11-25",
+    omniaiLastSuccessDay: "2026-11-25"
+  }, now, { accounts });
+  assert.deepEqual(tasks, [
+    { task: "apikey", accountId: "api-1" },
+    { task: "chatflows", accountId: "chat-1" },
+    { task: "chatflows", accountId: "chat-2" },
+    { task: "xingchi", accountId: "xing-1" },
+    { task: "omniai", accountId: "omni-1" }
+  ]);
+});
+
+test("protocol account completion is isolated per account and ignores legacy site completion", () => {
+  const settings = validateSettings({});
+  const now = Date.parse("2026-11-25T04:05:00Z");
+  const tasks = pendingTaskSequence(settings, {
+    lastLoginDay: "2026-11-25",
+    apikeyLastSuccessDay: "2026-11-25",
+    chatflowsLastSuccessDay: "2026-11-25",
+    xingchiLastSuccessDay: "2026-11-25",
+    freeggLastSuccessDay: "2026-11-25",
+    omniaiLastSuccessDay: "2026-11-25"
+  }, now, {
+    accounts: [
+      { id: "a1", site: "apikey" }, { id: "a2", site: "apikey" },
+      { id: "c1", site: "chatflows" }
+    ],
+    accountStates: {
+      a1: { lastSuccessDay: "2026-11-25" },
+      a2: { lastSuccessDay: "2026-11-24" },
+      c1: { lastSuccessDay: "2026-11-25" }
+    }
+  });
+  assert.deepEqual(tasks, [{ task: "apikey", accountId: "a2" }]);
+});
+
+test("automatic protocol accounts honor due time, retry, blocked day and per-account retry cap", () => {
+  const settings = validateSettings({});
+  const now = Date.parse("2026-11-25T13:00:00Z");
+  const accounts = [
+    { id: "ready", site: "apikey" },
+    { id: "future-retry", site: "apikey" },
+    { id: "blocked", site: "apikey" },
+    { id: "capped", site: "chatflows" },
+    { id: "done", site: "omniai" }
+  ];
+  const tasks = pendingTaskSequence(settings, {
+    lastLoginDay: "2026-11-25",
+    xingchiLastSuccessDay: "2026-11-25",
+    freeggLastSuccessDay: "2026-11-25"
+  }, now, {
+    manual: false,
+    accounts,
+    accountStates: {
+      "future-retry": { retryAt: now + 1 },
+      blocked: { blockedDay: "2026-11-25" },
+      capped: { attemptDay: "2026-11-25", automaticAttempts: 3 },
+      done: { lastSuccessDay: "2026-11-25" }
+    }
+  });
+  assert.deepEqual(tasks, [{ task: "apikey", accountId: "ready" }]);
+});
+
 test("automatic scheduler also prioritizes Agent Router when both sites are due", () => {
   const settings = validateSettings({});
   const now = Date.parse("2026-11-25T04:05:00Z");

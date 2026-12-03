@@ -4,12 +4,14 @@ import {
   pendingTaskSequence, nextDueTask, shouldContinueSequence, agentrouterBalanceNeedsRetry,
   callbackRule, validateAuthorization, loginResult, resultForTask, formatBalance, safeName
 } from "./core.js";
+import { PROTOCOL_SITES, validateProtocolAccount, runProtocolCheckin } from "./protocol-checkin.js";
 import { XINGCHI_TIME_ZONE, XINGCHI_INTERRUPTED, repairXingchiRecovery } from "./xingchi-status.js";
 
 const ALARMS = { daily: "daily", heartbeat: "heartbeat", retry: "retry", attention: "attention", timeout: "timeout" };
 const FREEGG_INTERRUPTED = { status: "interrupted", message: "FreeGG 上次概览页刷新未完成，将按每日重试限制稍后重试" };
 const OMNIAI_INTERRUPTED = { status: "interrupted", message: "OmniAI 上次签到尚未确认，将按每日重试限制稍后重试" };
 let queue = Promise.resolve();
+const protocolControllers = new Map();
 
 function serial(work) {
   const result = queue.then(work);
@@ -18,11 +20,13 @@ function serial(work) {
 }
 
 async function data() {
-  const stored = await chrome.storage.local.get(["settings", "state", "logs"]);
+  const stored = await chrome.storage.local.get(["settings", "state", "logs", "accounts", "accountStates"]);
   return {
     settings: validateSettings(stored.settings || {}),
     state: stored.state || {},
-    logs: stored.logs || []
+    logs: stored.logs || [],
+    accounts: stored.accounts || [],
+    accountStates: stored.accountStates || {}
   };
 }
 
@@ -56,7 +60,7 @@ async function clearRunResources() {
 }
 
 async function schedule() {
-  const { settings, state } = await data();
+  const { settings, state, accounts, accountStates } = await data();
   if (!(await chrome.alarms.get(ALARMS.heartbeat))) {
     await chrome.alarms.create(ALARMS.heartbeat, { periodInMinutes: 15 });
   }
@@ -82,12 +86,23 @@ async function schedule() {
     settings.chatflowsEnabled && state.chatflowsRetryAt > Date.now() ? state.chatflowsRetryAt : Infinity,
     settings.xingchiEnabled && state.xingchiRetryAt > Date.now() ? state.xingchiRetryAt : Infinity,
     settings.freeggEnabled && state.freeggRetryAt > Date.now() ? state.freeggRetryAt : Infinity,
-    settings.omniaiEnabled && state.omniaiRetryAt > Date.now() ? state.omniaiRetryAt : Infinity
+    settings.omniaiEnabled && state.omniaiRetryAt > Date.now() ? state.omniaiRetryAt : Infinity,
+    ...accounts.map(account => {
+      const accountState = accountStates[account.id] || {};
+      const enabled = account.site === "apikey" ? settings.apikeyEnabled
+        : account.site === "chatflows" ? settings.chatflowsEnabled
+          : account.site === "xingchi" ? settings.xingchiEnabled : settings.omniaiEnabled;
+      return enabled && accountState.retryAt > Date.now() ? accountState.retryAt : Infinity;
+    })
   );
   if (Number.isFinite(retryAt) && !state.run) {
     await chrome.alarms.create(ALARMS.retry, { when: retryAt });
   }
-  if (state.run?.task !== "agentrouter" && state.run && !state.run.timeoutSet) {
+  if (state.run?.stage === "protocol" && !state.run.timeoutSet) {
+    state.run.timeoutSet = true;
+    await saveState(state);
+    await chrome.alarms.create(ALARMS.timeout, { when: state.run.startedAt + RUN_TIMEOUT });
+  } else if (state.run?.task !== "agentrouter" && state.run?.stage !== "protocol" && state.run && !state.run.timeoutSet) {
     state.run.timeoutSet = true;
     await saveState(state);
     await chrome.alarms.create(ALARMS.attention, { when: state.run.startedAt + ATTENTION_DELAY });
@@ -96,16 +111,55 @@ async function schedule() {
 }
 
 async function finish(result, payload = {}) {
-  const { settings, state } = await data();
+  const { settings, state, accounts, accountStates } = await data();
   const run = state.run;
   if (!run) return;
-  const sequence = shouldContinueSequence(result) ? state.sequence : null;
+  if (run.stage === "protocol" && ["cancelled", "interrupted"].includes(result.status)) {
+    protocolControllers.get(run.id)?.abort();
+  }
+  const continueSequence = run.stage === "protocol" ? result.status !== "cancelled" : shouldContinueSequence(result);
+  const sequence = continueSequence ? state.sequence : null;
   const now = Date.now();
   const taskTimeZone = run.task === "agentrouter" ? settings.timeZone : "Asia/Shanghai";
   const day = clock(now, taskTimeZone).day;
   state.run = null;
-  if (!shouldContinueSequence(result)) state.sequence = null;
-  if (run.task !== "agentrouter") {
+  if (!continueSequence) state.sequence = null;
+  if (run.stage === "protocol" && run.accountId) {
+    const account = accounts.find(item => item.id === run.accountId);
+    if (account) {
+      const prefix = run.task;
+      const current = accountStates[run.accountId] || {};
+      const success = ["rewarded", "already_checked_in"].includes(result.status);
+      const updated = {
+        ...current,
+        lastResult: { ...result, at: now },
+        lastAttemptAt: now,
+        attemptDay: day,
+        automaticAttempts: current.automaticAttempts || 0
+      };
+      if (success) {
+        updated.lastSuccessDay = day;
+        updated.lastSuccessAt = now;
+        updated.retryAt = null;
+        updated.blockedDay = null;
+      } else {
+        const interruptedToday = result.status === "interrupted" && clock(run.startedAt, taskTimeZone).day === day;
+        updated.retryAt = result.status === "error" || interruptedToday
+          ? (run.automatic && updated.automaticAttempts >= 3 ? null : now + RETRY_DELAY) : null;
+        if (["needs_attention", "needs_login", "cancelled", "unavailable"].includes(result.status)) updated.blockedDay = day;
+      }
+      if (typeof result.balance === "number" && Number.isFinite(result.balance)) {
+        updated.balance = {
+          value: result.balance,
+          delta: typeof result.balanceDelta === "number" && Number.isFinite(result.balanceDelta) ? result.balanceDelta : null,
+          amount: typeof result.amount === "number" && Number.isFinite(result.amount) ? result.amount : null,
+          at: now
+        };
+      }
+      accountStates[run.accountId] = updated;
+      await chrome.storage.local.set({ accountStates });
+    }
+  } else if (run.task !== "agentrouter") {
     const prefix = run.task;
     state[`${prefix}LastResult`] = ["freegg", "omniai"].includes(run.task) ? { ...result, at: now }
       : { ...result, at: now, userId: result.userId ?? null };
@@ -180,10 +234,10 @@ async function finish(result, payload = {}) {
     ["rewarded", "logged_in", "already_checked_in", "page_refreshed"].includes(result.status) ? "#16836a" : "#b77714");
   await schedule();
   await notify(result.message);
-  if (["rewarded", "logged_in", "already_checked_in", "page_refreshed"].includes(result.status) && settings.autoClose) {
+  if (typeof closingTabId === "number" && ["rewarded", "logged_in", "already_checked_in", "page_refreshed"].includes(result.status) && settings.autoClose) {
     await chrome.tabs.remove(closingTabId).catch(() => {});
   }
-  if (!shouldContinueSequence(result)) return;
+  if (!continueSequence) return;
   if (sequence) {
     await startSequenceNext();
     return;
@@ -193,7 +247,7 @@ async function finish(result, payload = {}) {
 
 async function attention() {
   const { state } = await data();
-  if (!state.run || state.run.attentionShown) return;
+  if (!state.run || state.run.stage === "protocol" || state.run.attentionShown) return;
   state.run.attentionShown = true;
   await saveState(state);
   await badge("!", "#b77714");
@@ -235,6 +289,7 @@ async function startRun(manual, force = false) {
   await saveState(state);
   await clearRunResources();
   await badge("…", "#3566df");
+  await chrome.alarms.create(ALARMS.timeout, { when: now + RUN_TIMEOUT });
   await log("running", `${manual ? "手动" : "定时"}开始 GitHub 登录`);
   try {
     const tab = await chrome.tabs.create({ url: `${SITE}/login`, active: manual });
@@ -428,6 +483,136 @@ async function startOmniaiTask(manual, force = false) {
   }
 }
 
+function protocolSiteOrigin(site) {
+  return site === "apikey" ? APIKEY_SITE
+    : site === "chatflows" ? CHATFLOWS_SITE
+      : site === "xingchi" ? XINGCHI_SITE : site === "omniai" ? OMNIAI_SITE : null;
+}
+
+function protocolSiteName(site) {
+  return site === "apikey" ? "apikey.casa" : site === "chatflows" ? "ChatflowsAI"
+    : site === "xingchi" ? "星驰 API" : "OmniAI";
+}
+
+async function addProtocolAccount(message) {
+  const { accounts } = await data();
+  const site = message.site;
+  if (!PROTOCOL_SITES.includes(site)) throw new Error("该站点暂不支持多账号协议签到");
+  const name = safeName(message.name).trim();
+  if (!name || name.length > 64) throw new Error("请填写 1 到 64 个字符的账号名称");
+  let tabs;
+  try { tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true }); }
+  catch { throw new Error("请先打开并激活该站点的已登录页面"); }
+  const tab = tabs.find(item => {
+    try { return new URL(item.url).origin === protocolSiteOrigin(site); } catch { return false; }
+  });
+  if (!tab || typeof tab.id !== "number") throw new Error(`请先打开并激活 ${protocolSiteName(site)} 的已登录页面`);
+  let captured;
+  try {
+    captured = await chrome.tabs.sendMessage(tab.id, { type: "CAPTURE_PROTOCOL_ACCOUNT_TOKEN", site });
+  } catch {}
+  const token = captured?.token;
+  if (typeof token !== "string" || token.length < 20 || token.length > 8192) {
+    throw new Error("未能从当前页面读取有效登录状态，请确认已登录并重新加载页面");
+  }
+  if (accounts.some(account => account.site === site && account.token === token)) {
+    throw new Error("这个登录账号已经添加过了");
+  }
+  let metadata;
+  try { metadata = await validateProtocolAccount(site, token); }
+  catch (error) { throw new Error(error.message); }
+  const account = {
+    id: crypto.randomUUID(), site, name, token, createdAt: Date.now(),
+    ...(metadata.externalId ? { externalId: metadata.externalId } : {}),
+    ...(metadata.identityLabel ? { identityLabel: safeName(metadata.identityLabel) } : {})
+  };
+  await chrome.storage.local.set({ accounts: [...accounts, account] });
+  await schedule();
+  return { ok: true };
+}
+
+async function removeProtocolAccount(message) {
+  const { state, accounts, accountStates } = await data();
+  const accountId = message.accountId;
+  if (state.run?.accountId === accountId) throw new Error("账号签到正在进行，结束后再删除");
+  const nextAccounts = accounts.filter(account => account.id !== accountId);
+  if (nextAccounts.length === accounts.length) throw new Error("找不到这个签到账号");
+  delete accountStates[accountId];
+  await chrome.storage.local.set({ accounts: nextAccounts, accountStates });
+  await schedule();
+  return { ok: true };
+}
+
+async function startProtocolAccount(accountId, manual) {
+  const { settings, state, accounts, accountStates } = await data();
+  if (state.run) return { started: false, message: "已有每日任务正在运行" };
+  const account = accounts.find(item => item.id === accountId);
+  if (!account || !PROTOCOL_SITES.includes(account.site)) return { started: false };
+  if (!manual && !dailyTaskDue(settings, protocolDueState(accountStates[accountId] || {}, account.site), account.site)) return { started: false };
+  const now = Date.now();
+  const day = clock(now, "Asia/Shanghai").day;
+  const current = accountStates[accountId] || {};
+  const automaticAttempts = manual ? current.automaticAttempts || 0
+    : (current.attemptDay === day ? current.automaticAttempts || 0 : 0) + 1;
+  accountStates[accountId] = { ...current, attemptDay: day, automaticAttempts, retryAt: null, blockedDay: null };
+  const runId = crypto.randomUUID();
+  const controller = new AbortController();
+  protocolControllers.set(runId, controller);
+  state.run = { id: runId, task: account.site, accountId, startedAt: now, manual, automatic: !manual, stage: "protocol" };
+  await chrome.storage.local.set({ accountStates, state });
+  await clearRunResources();
+  await badge("…", "#3566df");
+  await chrome.alarms.create(ALARMS.timeout, { when: now + RUN_TIMEOUT });
+  const message = `${manual ? "手动" : "定时"}开始 ${protocolSiteName(account.site)} · ${account.name}`;
+  await log("protocol_running", message);
+  void executeProtocolAccount(runId, account, controller);
+  return { started: true };
+}
+
+async function executeProtocolAccount(runId, account, controller) {
+  try {
+    const result = await runProtocolCheckin(account.site, account.token, fetch, {
+      expectedExternalId: account.externalId,
+      signal: controller.signal
+    });
+    await serial(async () => {
+      const { state } = await data();
+      if (state.run?.id !== runId || state.run.stage !== "protocol" || state.run.accountId !== account.id) return;
+      await finish(protocolResultForAccount(account.site, result));
+    });
+    if (await data().then(({ state }) => Boolean(state.sequence))) await processSequenceNext();
+  } catch {
+    await serial(async () => {
+      const { state } = await data();
+      if (state.run?.id !== runId || state.run.stage !== "protocol" || state.run.accountId !== account.id) return;
+      await finish(protocolResultForAccount(account.site, { status: "error" }));
+    });
+  } finally {
+    protocolControllers.delete(runId);
+  }
+}
+
+function protocolDueState(accountState, site) {
+  return {
+    [`${site}LastSuccessDay`]: accountState.lastSuccessDay,
+    [`${site}BlockedDay`]: accountState.blockedDay,
+    [`${site}AttemptDay`]: accountState.attemptDay,
+    [`${site}AutomaticAttempts`]: accountState.automaticAttempts,
+    [`${site}RetryAt`]: accountState.retryAt
+  };
+}
+
+function protocolResultForAccount(site, result) {
+  if (result.status === "unavailable") {
+    return { status: "unavailable", message: `${protocolSiteName(site)} 当前暂不可签到` };
+  }
+  const taskResult = resultForTask(site, result);
+  if (result.status === "error") taskResult.message = `${protocolSiteName(site)} 签到结果未确认，请检查网络或稍后重试`;
+  if (result.status === "needs_login") taskResult.message = `${protocolSiteName(site)} 登录令牌已失效，请从已登录页面重新添加账号`;
+  if (result.status === "needs_attention") taskResult.message = `${protocolSiteName(site)} 需要人工验证，请完成站点验证后重试`;
+  return taskResult;
+}
+
 async function focusTask() {
   const { state } = await data();
   const tabId = state.run?.tabId ?? state.pendingTabId;
@@ -461,29 +646,36 @@ function isOmniaiCheckinUrl(value) {
 }
 
 async function startSequenceNext() {
-  const { settings, state } = await data();
+  const { settings, state, accounts, accountStates } = await data();
   const sequence = state.sequence;
   if (!sequence || state.run) return { started: false };
   const remaining = [...sequence.tasks];
   while (remaining.length) {
-    const task = remaining.shift();
+    const entry = remaining.shift();
+    const task = typeof entry === "string" ? entry : entry.task;
+    const accountId = typeof entry === "string" ? null : entry.accountId;
+    if (accountId && !accounts.some(account => account.id === accountId)) continue;
     if (task === "agentrouter" && state.lastLoginDay === clock(Date.now(), settings.timeZone).day &&
         !agentrouterBalanceNeedsRetry(state, clock(Date.now(), settings.timeZone).day)) continue;
-    if (task === "apikey" && state.apikeyLastSuccessDay === clock(Date.now(), "Asia/Shanghai").day) continue;
-    if (task === "chatflows" && state.chatflowsLastSuccessDay === clock(Date.now(), "Asia/Shanghai").day) continue;
-    if (task === "xingchi" && ((!sequence.manual && !settings.xingchiEnabled) ||
+    if (!accountId && task === "apikey" && state.apikeyLastSuccessDay === clock(Date.now(), "Asia/Shanghai").day) continue;
+    if (!accountId && task === "chatflows" && state.chatflowsLastSuccessDay === clock(Date.now(), "Asia/Shanghai").day) continue;
+    if (!accountId && task === "xingchi" && ((!sequence.manual && !settings.xingchiEnabled) ||
         state.xingchiLastSuccessDay === clock(Date.now(), "Asia/Shanghai").day)) continue;
-    if (task === "freegg" && ((!sequence.manual && !settings.freeggEnabled) ||
+    if (!accountId && task === "freegg" && ((!sequence.manual && !settings.freeggEnabled) ||
         state.freeggLastSuccessDay === clock(Date.now(), "Asia/Shanghai").day)) continue;
-    if (task === "omniai" && ((!sequence.manual && !settings.omniaiEnabled) ||
+    if (!accountId && task === "omniai" && ((!sequence.manual && !settings.omniaiEnabled) ||
         state.omniaiLastSuccessDay === clock(Date.now(), "Asia/Shanghai").day)) continue;
+    if (accountId && !sequence.manual && !dailyTaskDue(settings,
+      protocolDueState(accountStates[accountId] || {}, task), task)) continue;
     state.sequence = {
       ...sequence,
       tasks: remaining,
       current: task,
+      currentAccountId: accountId,
       currentStep: sequence.total - remaining.length
     };
     await saveState(state);
+    if (accountId) return startProtocolAccount(accountId, sequence.manual);
     if (task === "agentrouter") return startRun(sequence.manual);
     if (task === "apikey") return startApikeyTask(sequence.manual);
     if (task === "chatflows") return startChatflowsTask(sequence.manual);
@@ -498,12 +690,12 @@ async function startSequenceNext() {
 }
 
 async function startSequence(manual) {
-  const { settings, state } = await data();
+  const { settings, state, accounts, accountStates } = await data();
   if (state.run) {
     if (manual) await focusTask();
     return { started: false, message: "已有每日任务正在运行" };
   }
-  const tasks = pendingTaskSequence(settings, state, Date.now(), { manual });
+  const tasks = pendingTaskSequence(settings, state, Date.now(), { manual, accounts, accountStates });
   if (!tasks.length) return { started: false, message: "今天没有尚未处理的已配置站点" };
   state.sequence = { manual, tasks, total: tasks.length, startedAt: Date.now() };
   await saveState(state);
@@ -511,19 +703,25 @@ async function startSequence(manual) {
 }
 
 async function processDueTasks() {
-  const { settings, state } = await data();
+  const { settings, state, accounts, accountStates } = await data();
   if (state.run) return;
   if (state.sequence) {
     await startSequenceNext();
     return;
   }
-  const task = nextDueTask(settings, state);
-  if (task === "agentrouter") await startRun(false);
+  const task = pendingTaskSequence(settings, state, Date.now(), { manual: false, accounts, accountStates })[0];
+  if (!task) return;
+  if (typeof task === "object") await startProtocolAccount(task.accountId, false);
+  else if (task === "agentrouter") await startRun(false);
   else if (task === "apikey") await startApikeyTask(false);
   else if (task === "chatflows") await startChatflowsTask(false);
   else if (task === "xingchi") await startXingchiTask(false);
   else if (task === "freegg") await startFreeggTask(false);
   else if (task === "omniai") await startOmniaiTask(false);
+}
+
+async function processSequenceNext() {
+  await serial(startSequenceNext);
 }
 
 async function prepared(message, sender) {
@@ -557,6 +755,10 @@ async function recover() {
   if (repairXingchiRecovery(state)) await saveState(state);
   if (!state.run) {
     await clearRunResources();
+    return;
+  }
+  if (state.run.stage === "protocol") {
+    await finish({ status: "interrupted", message: `${protocolSiteName(state.run.task)} 上次签到结果尚未确认，将稍后重试` });
     return;
   }
   let tabExists = false;
@@ -604,7 +806,13 @@ async function handleMessage(message, sender) {
         result.settings.omniaiEnabled ? nextScheduledAt({ time: result.settings.omniaiTime, timeZone: "Asia/Shanghai" }) : Infinity
       ];
       const next = Math.min(...nextAt);
-      return { ...result, nextAt: Number.isFinite(next) ? next : null };
+      const accountStates = Object.fromEntries(Object.entries(result.accountStates).map(([id, value]) => [id, structuredClone(value)]));
+      return {
+        ...result,
+        accounts: result.accounts.map(({ token: _token, ...account }) => account),
+        accountStates,
+        nextAt: Number.isFinite(next) ? next : null
+      };
     }
     if (message.type === "SAVE_SETTINGS") {
       const settings = validateSettings(message.settings || {});
@@ -613,10 +821,14 @@ async function handleMessage(message, sender) {
       return { ok: true };
     }
     if (message.type === "RUN_NOW") return startSequence(true);
+    if (message.type === "ADD_ACCOUNT") return addProtocolAccount(message);
+    if (message.type === "REMOVE_ACCOUNT") return removeProtocolAccount(message);
     if (message.type === "FOCUS_TASK") return focusTask();
     if (message.type === "CANCEL") {
       const { state } = await data();
-      if (state.run) await finish({ status: "cancelled", message: `${state.run.task === "freegg" ? "FreeGG " : ""}已停止本次任务，任务页面保留供查看` });
+      if (state.run) await finish({ status: "cancelled", message: state.run.stage === "protocol"
+        ? `${protocolSiteName(state.run.task)} · 账号签到已停止`
+        : `${state.run.task === "freegg" ? "FreeGG " : ""}已停止本次任务，任务页面保留供查看` });
       return { ok: true };
     }
     if (message.type === "CLEAR_LOGS") {
@@ -626,6 +838,7 @@ async function handleMessage(message, sender) {
     return {};
   }
   const { state } = await data();
+  if (message.type === "CAPTURE_PROTOCOL_ACCOUNT_TOKEN" || message.type === "PROTOCOL_CHECKIN_RESULT") return {};
   if (!isTaskSender(sender, state.run)) return {};
   if (state.run.task === "freegg") {
     // Keep the FreeGG protocol separate from all API/OAuth branches.
@@ -746,6 +959,7 @@ chrome.alarms.onAlarm.addListener(alarm => {
       if (!state.run) return;
       const deadline = state.run.startedAt + RUN_TIMEOUT;
       if (Date.now() < deadline) return chrome.alarms.create(ALARMS.timeout, { when: deadline });
+      if (state.run.stage === "protocol") return finish({ status: "interrupted", message: `${protocolSiteName(state.run.task)} 签到等待超时，结果尚未确认` });
       if (state.run.task === "xingchi") return finish(XINGCHI_INTERRUPTED);
       if (state.run.task === "freegg") return finish(resultForTask("freegg", { status: "needs_attention" }));
       if (state.run.task === "omniai") return finish(resultForTask("omniai", { status: "needs_attention" }));
