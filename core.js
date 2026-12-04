@@ -184,8 +184,7 @@ export function pendingTaskSequence(settings, state, now = Date.now(), { manual 
   const afterChatflowsOpening = clock(now, "Asia/Shanghai").minutes >= 12 * 60;
   appendProtocolOrLegacy("chatflows", afterChatflowsOpening);
   if (manual || settings.xingchiEnabled) appendProtocolOrLegacy("xingchi");
-  if (state.freeggLastSuccessDay !== beijingDay &&
-      (manual || dailyTaskDue(settings, state, "freegg", now))) tasks.push("freegg");
+  appendProtocolOrLegacy("freegg");
   appendProtocolOrLegacy("omniai");
   return tasks;
 }

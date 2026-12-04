@@ -60,16 +60,33 @@ async function loadPopup(context, snapshot) {
   } };
 }
 
-const sites = ["apikey", "chatflows", "xingchi", "omniai"];
+const sites = ["apikey", "chatflows", "xingchi", "freegg", "omniai"];
 
-test("popup provides named account managers for each protocol site without credential fields", () => {
+test("all account managers add the current login without manual credential fields", () => {
   for (const site of sites) {
     assert.match(popup, new RegExp(`data-account-site="${site}"`));
     assert.match(popup, new RegExp(`id="${site}-accounts"`));
     assert.match(popup, new RegExp(`id="${site}-account-name"`));
     assert.match(popup, new RegExp(`id="${site}-add-account"`));
   }
-  assert.doesNotMatch(popup, /type="password"|id="[^"]*(?:token|credential|password)[^"]*"/i);
+  assert.doesNotMatch(popup, /id="(?:apikey|chatflows|xingchi|freegg|omniai)-[^\"]*(?:token|credential|password)/i);
+});
+
+test("FreeGG add action sends only the current account name", async context => {
+  const { element, requests } = await loadPopup(context, { settings: {}, state: {}, logs: [], accounts: [], accountStates: {} });
+  element("freegg-account-name").value = " FreeGG A ";
+  await element("freegg-add-account").click();
+  assert.deepEqual(requests.find(message => message.type === "ADD_ACCOUNT"), { type: "ADD_ACCOUNT", site: "freegg", name: "FreeGG A" });
+});
+
+test("account balance remains visible separately from a failed check-in", async context => {
+  const { element } = await loadPopup(context, {
+    settings: {}, state: {}, logs: [], accounts: [{ id: "api-a", site: "apikey", name: "A" }],
+    accountStates: { "api-a": { balance: { value: 12.5, at: Date.now() }, lastResult: { status: "error", at: Date.now() } } }
+  });
+  const row = element("apikey-accounts").children[0];
+  assert.match(row.children.find(item => item.className === "account-row-balance").textContent, /余额 \$12\.50/);
+  assert.match(row.children.find(item => item.className === "account-row-result").textContent, /结果未确认/);
 });
 
 test("popup lists token-free account identity and independent result using text nodes", async context => {

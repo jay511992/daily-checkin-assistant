@@ -1,14 +1,15 @@
 {
   "manifest_version": 3,
   "name": "多站每日签到助手",
-  "version": "1.15.0",
+  "version": "1.16.2",
   "description": "按顺序定时处理 Agent Router、apikey.casa、ChatflowsAI、星驰 API、FreeGG 与 OmniAI 每日签到。",
   "minimum_chrome_version": "120",
   "permissions": [
     "alarms",
     "storage",
     "notifications",
-    "declarativeNetRequestWithHostAccess"
+    "declarativeNetRequestWithHostAccess",
+    "scripting"
   ],
   "host_permissions": [
     "https://ps.air-outer.com/*",

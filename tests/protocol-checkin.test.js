@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { validateProtocolAccount, runProtocolCheckin } from "../protocol-checkin.js";
+import { validateProtocolAccount, readProtocolAccountBalance, runProtocolCheckin } from "../protocol-checkin.js";
 
 const token = "local-test-token-1234567890";
 
@@ -13,7 +13,7 @@ function response(data, httpStatus = 200) {
 const sites = [
   ["apikey", "https://apikey.casa/api/v1/auth/me", { id: 17, username: "alpha", balance: 12.5 }],
   ["chatflows", "https://ai.chatflowsai.com/api/checkin/status", { can_checkin: true, balance: 100 }],
-  ["xingchi", "https://api.xingchiapi.com/api/v1/user/checkin?timezone=Asia%2FShanghai", { enabled: true, claimed_today: false }],
+  ["xingchi", "https://api.xingchiapi.com/api/v1/auth/me", { id: 18, username: "beta", balance: 9.5 }],
   ["omniai", "https://sub.omniai.cc/api/checkin/status", { enabled: true, can_checkin: true, checked_in: false }]
 ];
 
@@ -29,7 +29,8 @@ test("validates a captured account token with its site's read-only endpoint", as
     assert.equal(calls[0].options.method || "GET", "GET");
     assert.equal(calls[0].options.credentials, "omit");
     assert.equal(calls[0].options.headers.Authorization, `Bearer ${token}`);
-    assert.deepEqual(result, site === "apikey" ? { externalId: "17", identityLabel: "alpha" } : {});
+    assert.deepEqual(result, site === "apikey" ? { externalId: "17", identityLabel: "alpha", balance: 12.5 }
+      : site === "xingchi" ? { externalId: "18", identityLabel: "beta", balance: 9.5 } : {});
   }
 });
 
@@ -43,7 +44,8 @@ test("queries before claiming on all sites and omits cookies from every request"
       { can_checkin: true, balance: 100 }, { amount: 5 }, { can_checkin: false, balance: 105 }
     ] },
     { site: "xingchi", replies: [
-      { enabled: true, claimed_today: false }, { status: { claimed_today: true }, amount: 8 }
+      { enabled: true, claimed_today: false }, { status: { claimed_today: true }, amount: 8 },
+      { id: 18, username: "beta", balance: 9.5 }
     ] },
     { site: "omniai", replies: [
       { enabled: true, can_checkin: true, checked_in: false, balance: 50 }, { amount: 4 }, { balance: 54 }
@@ -72,7 +74,7 @@ test("already-claimed, disabled, and malformed statuses never claim", async () =
     ["apikey", [{ id: 17 }, { checked_in: false }], "error"],
     ["apikey", [{ id: 17 }, { checked_in: false, enabled: "yes" }], "error"],
     ["chatflows", [{ can_checkin: false, balance: 6 }], "already_checked_in"],
-    ["xingchi", [{ enabled: true, claimed_today: true, total_amount: 9 }], "already_checked_in"],
+    ["xingchi", [{ enabled: true, claimed_today: true, total_amount: 9 }, { id: 18, balance: 9.5 }], "already_checked_in"],
     ["xingchi", [{ enabled: false, claimed_today: false }], "unavailable"],
     ["omniai", [{ enabled: true, can_checkin: false, checked_in: true }], "already_checked_in"],
     ["omniai", [{ enabled: false, can_checkin: false, checked_in: false }], "unavailable"],
@@ -91,10 +93,34 @@ test("already-claimed, disabled, and malformed statuses never claim", async () =
 
 test("invalid tokens and unknown sites are rejected without network access", async () => {
   let called = false;
-  for (const [site, value] of [["apikey", ""], ["omniai", "x".repeat(9000)], ["freegg", token]]) {
+  for (const [site, value] of [["apikey", ""], ["omniai", "x".repeat(9000)], ["agentrouter", token]]) {
     await assert.rejects(validateProtocolAccount(site, value, async () => { called = true; }));
   }
   assert.equal(called, false);
+});
+
+test("FreeGG validates its own profile and converts quota without a claim request", async () => {
+  const calls = [];
+  const result = await runProtocolCheckin("freegg", token, async (url, options) => {
+    calls.push({ url, ...options });
+    return Response.json({ success: true, data: url.endsWith("/api/status")
+      ? { quota_per_unit: 500000 } : { id: 21, username: "freegg-a", quota: 1250000 } });
+  }, { expectedExternalId: "21" });
+  assert.equal(result.status, "balance_refreshed");
+  assert.equal(result.balance, 2.5);
+  assert.ok(calls.every(call => call.method === "GET" && call.credentials === "omit"));
+  assert.equal(calls.length, 2);
+});
+
+test("balance-only reads reject a different account and never submit a check-in", async () => {
+  const calls = [];
+  const result = await readProtocolAccountBalance("xingchi", token, async (url, options) => {
+    calls.push({ url, ...options });
+    return response({ id: 19, username: "other", balance: 10 });
+  }, { expectedExternalId: "18" });
+  assert.equal(result.status, "needs_login");
+  assert.deepEqual(calls.map(call => call.method), ["GET"]);
+  assert.ok(calls[0].url.endsWith("/api/v1/auth/me"));
 });
 
 test("request failures never return bearer tokens or response bodies", async () => {

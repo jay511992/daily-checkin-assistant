@@ -71,8 +71,9 @@
         });
         return;
       }
-      try { user = await request("/auth/me"); } catch {}
-      const balance = typeof user?.balance === "number" && Number.isFinite(user.balance) ? user.balance : null;
+      let updated = null;
+      try { updated = await request("/auth/me"); } catch {}
+      const balance = typeof updated?.balance === "number" && Number.isFinite(updated.balance) ? updated.balance : null;
       const reward = typeof result.reward === "number" && Number.isFinite(result.reward) ? result.reward
         : typeof availability.reward === "number" && Number.isFinite(availability.reward) ? availability.reward : null;
       finish("rewarded", `apikey.casa 签到成功${reward === null ? "" : `，已领取 $${reward.toFixed(2)}`}`, {

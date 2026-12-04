@@ -48,7 +48,7 @@ test("protocol account capture stays in isolated bridges limited to the four dec
     assert.match(source, /chrome\.runtime\.onMessage\.addListener/);
     assert.match(source, /CAPTURE_PROTOCOL_ACCOUNT_TOKEN/);
   }
-  assert.deepEqual(manifest.permissions, ["alarms", "storage", "notifications", "declarativeNetRequestWithHostAccess"]);
+  assert.deepEqual(manifest.permissions, ["alarms", "storage", "notifications", "declarativeNetRequestWithHostAccess", "scripting"]);
   assert.equal("cookies" in manifest.permissions, false);
 });
 
@@ -110,7 +110,8 @@ test("Xingchi checks claimed_today and gates its API call through the task tab",
   assert.match(xingchiBridge, /context\.deadline - 10000/);
   const background = await readFile(new URL("../background.js", import.meta.url), "utf8");
   assert.match(background, /X-User-UI-Request/);
-  assert.match(background, /message\.path !== "\/user\/checkin"/);
+  assert.match(background, /message\.path === "\/user\/checkin"/);
+  assert.match(background, /message\.path === "\/auth\/me" && message\.method === "GET"/);
   assert.match(background, /message\.runId === state\.run\.id/);
 });
 
@@ -130,17 +131,18 @@ test("background starts the saved queue in its declared order and resumes it aft
   assert.match(background, /clock\(Date\.now\(\), "Asia\/Shanghai"\)\.minutes < 12 \* 60/);
 });
 
-test("FreeGG uses only its isolated top-frame DOM bridge with no API or credential access", async () => {
+test("FreeGG legacy page refresh keeps its isolated DOM bridge separate from explicit authorization", async () => {
   const bridge = await readFile(new URL("../freegg-bridge.js", import.meta.url), "utf8");
   const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
   const script = manifest.content_scripts.find(entry => entry.js.includes("freegg-bridge.js"));
-  assert.equal(manifest.version, "1.15.0");
+  assert.equal(manifest.version, "1.16.2");
   assert.equal(pkg.version, manifest.version);
   assert.deepEqual(script.matches, [`${FREEGG_SITE}/*`]);
   assert.equal(script.run_at, "document_start");
   assert.notEqual(script.world, "MAIN");
   assert.notEqual(script.all_frames, true);
-  for (const permission of ["cookies", "scripting", "webRequest"]) assert.equal(manifest.permissions.includes(permission), false);
+  for (const permission of ["cookies", "webRequest"]) assert.equal(manifest.permissions.includes(permission), false);
+  assert.equal(manifest.permissions.includes("scripting"), true);
   assert.doesNotMatch(bridge, /\bfetch\s*\(|XMLHttpRequest|sendBeacon|POST|localStorage|sessionStorage|document\.cookie|chrome\.storage|\.click\s*\(|\.submit\s*\(/);
   assert.match(bridge, /FREEGG_TASK_CONTEXT/);
   assert.match(bridge, /FREEGG_TASK_RESULT/);
@@ -156,6 +158,6 @@ test("OmniAI bridge is restricted to its own site and adds no credential permiss
   assert.notEqual(script.all_frames, true);
   assert.match(bridge, /OMNIAI_TASK_CONTEXT/);
   assert.match(bridge, /OMNIAI_TASK_RESULT/);
-  assert.deepEqual(manifest.permissions, ["alarms", "storage", "notifications", "declarativeNetRequestWithHostAccess"]);
+  assert.deepEqual(manifest.permissions, ["alarms", "storage", "notifications", "declarativeNetRequestWithHostAccess", "scripting"]);
   assert.doesNotMatch(bridge, /chrome\.storage|chrome\.cookies|document\.cookie|localStorage\.setItem|\?token=/);
 });

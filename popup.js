@@ -9,12 +9,13 @@ const BEIJING_TIME_ZONE = "Asia/Shanghai";
 const taskNames = {
   agentrouter: "Agent Router", apikey: "apikey.casa", chatflows: "ChatflowsAI", xingchi: "星驰 API", freegg: "FreeGG", omniai: "OmniAI"
 };
-const accountSites = ["apikey", "chatflows", "xingchi", "omniai"];
-const accountSiteNames = { apikey: "apikey.casa", chatflows: "ChatflowsAI", xingchi: "星驰 API", omniai: "OmniAI" };
+const accountSites = ["apikey", "chatflows", "xingchi", "freegg", "omniai"];
+const balanceSites = ["apikey", "xingchi", "freegg"];
+const accountSiteNames = { apikey: "apikey.casa", chatflows: "ChatflowsAI", xingchi: "星驰 API", freegg: "FreeGG", omniai: "OmniAI" };
 const accountStatusLabels = {
   rewarded: "签到成功", already_checked_in: "今日已签到", needs_login: "需要重新登录",
   needs_attention: "需要人工处理", unavailable: "站点暂不可签到", error: "结果未确认", interrupted: "上次签到未确认",
-  cancelled: "本次已停止"
+  cancelled: "本次已停止", balance_refreshed: "余额已刷新"
 };
 const labels = {
   rewarded: "积分已到账", logged_in: "已完成登录", unconfirmed: "领取结果待确认",
@@ -48,11 +49,12 @@ function dateTime(value, timeZone = snapshot?.settings.timeZone || BEIJING_TIME_
 
 function accountResultText(account, state, now = Date.now()) {
   const result = state?.lastResult;
-  if (!result) return "等待首次签到";
-  const success = result.status === "rewarded" || result.status === "already_checked_in";
+  if (!result) return account.site === "freegg" ? state?.balance ? "余额已读取" : "等待首次读取" : "等待首次签到";
+  const success = ["rewarded", "already_checked_in", "balance_refreshed"].includes(result.status);
   const successDay = state.lastSuccessDay ?? (result.at ? clock(result.at, BEIJING_TIME_ZONE).day : null);
   const confirmedToday = success && successDay === clock(now, BEIJING_TIME_ZONE).day;
-  const label = result.status === "already_checked_in" && !confirmedToday ? "上次已签到"
+  const label = result.status === "balance_refreshed" && !confirmedToday ? "上次余额已刷新"
+    : result.status === "already_checked_in" && !confirmedToday ? "上次已签到"
     : result.status === "rewarded" && !confirmedToday ? "上次签到成功"
       : accountStatusLabels[result.status] || "签到结果待确认";
   const parts = [label];
@@ -65,9 +67,9 @@ function accountResultText(account, state, now = Date.now()) {
       ? `$${amount}` : `+${amount} 额度`;
     parts.push(`奖励 ${reward}`);
   }
-  if (success && !confirmedToday && typeof result.balance === "number") {
+  if (!balanceSites.includes(account.site) && success && !confirmedToday && typeof result.balance === "number") {
     parts.push("余额需重新确认");
-  } else if (success && typeof result.balance === "number") {
+  } else if (!balanceSites.includes(account.site) && success && typeof result.balance === "number") {
     const balance = account.site === "chatflows" || account.site === "xingchi"
       ? `${result.balance} 额度` : `$${result.balance.toFixed(2)}`;
     parts.push(`余额 ${balance}`);
@@ -76,11 +78,28 @@ function accountResultText(account, state, now = Date.now()) {
   return parts.join(" · ");
 }
 
+function dollarBalance(value) {
+  return `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 6 })}`;
+}
+
+function accountBalanceText(state, now) {
+  const balance = state?.balance;
+  const error = state?.balanceErrorAt;
+  const problem = state?.balanceError === "needs_login" ? "登录授权失效，请重新添加账号"
+    : state?.balanceError === "needs_attention" ? "权限或验证需处理" : "刷新失败";
+  if (typeof balance?.value !== "number") return error ? `余额未读取 · ${problem}` : "余额尚未读取";
+  const today = clock(balance.at, BEIJING_TIME_ZONE).day === clock(now, BEIJING_TIME_ZONE).day;
+  return `${error || !today ? "上次余额" : "余额"} ${dollarBalance(balance.value)} · ${dateTime(balance.at, BEIJING_TIME_ZONE)}${error ? ` · ${problem}` : ""}`;
+}
+
 function renderAccounts(now = Date.now()) {
   for (const site of accountSites) {
     const list = $(`${site}-accounts`);
     list.replaceChildren();
     const accounts = snapshot.accounts.filter(account => account.site === site);
+    const active = snapshot.state.run?.task === site;
+    $(`${site}-status-message`).hidden = accounts.length > 0 && !active;
+    if (balanceSites.includes(site)) $(`${site}-refresh-balances`).hidden = accounts.length === 0;
     for (const account of accounts) {
       const currentRun = snapshot.state.run?.stage === "protocol" && snapshot.state.run.accountId === account.id;
       const row = document.createElement("div");
@@ -90,7 +109,8 @@ function renderAccounts(now = Date.now()) {
       name.textContent = account.name;
       const status = document.createElement("span");
       status.className = "account-row-result";
-      status.textContent = currentRun ? "正在签到" : accountResultText(account, snapshot.accountStates[account.id], now);
+      status.textContent = currentRun ? site === "freegg" ? "正在刷新余额" : "正在签到"
+        : accountResultText(account, snapshot.accountStates[account.id], now);
       const remove = document.createElement("button");
       remove.className = "account-row-remove";
       remove.type = "button";
@@ -99,7 +119,14 @@ function renderAccounts(now = Date.now()) {
         const result = await request({ type: "REMOVE_ACCOUNT", accountId: account.id });
         $("feedback").textContent = result.message || `${accountSiteNames[site]}账号已移除`;
       }));
-      row.append(name, status, remove);
+      row.append(name);
+      if (balanceSites.includes(site)) {
+        const balance = document.createElement("span");
+        balance.className = "account-row-balance";
+        balance.textContent = accountBalanceText(snapshot.accountStates[account.id], now);
+        row.append(balance);
+      }
+      row.append(status, remove);
       list.append(row);
     }
   }
@@ -115,21 +142,37 @@ function renderXingchi(now) {
       : `已配置 ${accounts.length} 个账号 · 结果见账号记录`;
     $("xingchi-status-dot").style.background = active ? "#3566df" : "#8792a7";
     $("xingchi-last-balance").textContent = "";
+    $("xingchi-account-balance").textContent = "";
     return;
   }
   const { message, color, rewardText, rewardAt } = xingchiDisplay(snapshot.state, now);
   $("xingchi-status-message").textContent = message;
   $("xingchi-status-dot").style.background = color;
   $("xingchi-last-balance").textContent = rewardAt ? `${rewardText} · ${dateTime(rewardAt, XINGCHI_TIME_ZONE)}` : rewardText;
+  const balance = snapshot.state.xingchiAccountBalance;
+  $("xingchi-account-balance").textContent = balance
+    ? `星驰 API ${snapshot.state.xingchiBalanceErrorAt || clock(balance.at, XINGCHI_TIME_ZONE).day !== clock(now, XINGCHI_TIME_ZONE).day ? "上次余额" : "余额"}：${dollarBalance(balance.value)} · ${dateTime(balance.at, XINGCHI_TIME_ZONE)}${snapshot.state.xingchiBalanceErrorAt ? " · 本次余额读取失败" : ""}`
+    : "星驰 API 余额：执行任务或添加账号后读取";
 }
 
 function freeggRunMessage(run) {
+  if (run.stage === "protocol") return "正在逐个读取 FreeGG 账号余额…";
   return run.attentionShown ? "正在等待页面就绪。请打开 FreeGG 任务页面，检查登录或安全验证。"
     : "正在加载并刷新 FreeGG 仪表盘。如有登录提示，请在任务页面登录。";
 }
 
 function renderFreegg(now) {
   const { state } = snapshot;
+  const accounts = snapshot.accounts.filter(account => account.site === "freegg");
+  if (accounts.length > 0) {
+    const active = state.run?.stage === "protocol" && state.run.task === "freegg";
+    $("freegg-status-message").textContent = active
+      ? `正在读取 ${accounts.find(account => account.id === state.run.accountId)?.name || "账号"} 的余额…`
+      : `已配置 ${accounts.length} 个账号 · 独立显示余额`;
+    $("freegg-status-dot").style.background = active ? "#3566df" : "#8792a7";
+    $("freegg-last-refresh").hidden = true;
+    return;
+  }
   const result = state.freeggLastResult;
   const successAt = state.freeggLastSuccessAt ?? (result?.status === "page_refreshed" ? result.at : null);
   const successDay = state.freeggLastSuccessDay ?? (successAt ? clock(successAt, BEIJING_TIME_ZONE).day : null);
@@ -233,7 +276,7 @@ async function render() {
     : state.sequence?.current === "agentrouter" && state.sequence.tasks.length
       ? "先处理 Agent Router，完成后会继续其他网站。当天已成功的站点会跳过。" : running
     ? (state.run.attentionShown ? "打开任务页面，检查 GitHub 登录、授权或网络。完成后会自动记录结果。" : "正在任务标签页完成 GitHub 登录，请稍候。")
-    : (result?.message || "设定每日时间，扩展会按顺序处理各站点并记录签到结果。");
+    : (result?.message || "按各站设定时间自动执行，也可立即执行。");
   $("status-dot").style.background = running ? "#3566df" : result?.status === "rewarded" ? "#16836a" : "#b77714";
   $("last-login").textContent = `最近登录：${dateTime(state.lastLoginAt)}${state.lastUsername ? ` · ${state.lastUsername}` : ""}`;
   $("last-reward").textContent = `最近确认到账：${dateTime(state.lastRewardAt)}`;
@@ -262,7 +305,7 @@ async function render() {
   const balance = state.apikeyBalance;
   $("apikey-last-balance").textContent = snapshot.accounts.some(account => account.site === "apikey") ? ""
     : balance
-    ? `apikey.casa 余额：$${balance.value.toFixed(2)} · ${dateTime(balance.at, "Asia/Shanghai")}${balance.delta === null ? "" : ` · 变化 ${balance.delta >= 0 ? "+" : "−"}$${Math.abs(balance.delta).toFixed(2)}`}`
+    ? `apikey.casa ${state.apikeyBalanceErrorAt ? "上次余额" : "余额"}：${dollarBalance(balance.value)} · ${dateTime(balance.at, "Asia/Shanghai")}${state.apikeyBalanceErrorAt ? " · 本次余额读取失败" : balance.delta === null ? "" : ` · 变化 ${balance.delta >= 0 ? "+" : "−"}$${Math.abs(balance.delta).toFixed(2)}`}`
     : "apikey.casa 余额：签到后显示";
   const chatflowsResult = state.chatflowsLastResult;
   $("chatflows-status-message").textContent = state.run?.stage === "protocol" && state.run.task === "chatflows"
@@ -282,7 +325,7 @@ async function render() {
     : "ChatflowsAI 余额：签到状态确认后显示";
   renderDailyStatuses();
   const protocolRunning = state.run?.stage === "protocol";
-  $("run").textContent = protocolRunning ? "正在逐个签到"
+  $("run").textContent = protocolRunning ? state.run.task === "freegg" ? "正在刷新余额" : "正在逐个签到"
     : running
     ? `查看当前任务${state.sequence?.current ? `（${state.sequence.currentStep}/${state.sequence.total} ${taskNames[state.sequence.current] ?? taskName}）` : ""}`
     : "立即执行";
@@ -309,7 +352,7 @@ async function render() {
   }
   const scheduleTimeZone = settings.enabled ? settings.timeZone : BEIJING_TIME_ZONE;
   $("next-run").textContent = settings.enabled || settings.apikeyEnabled || settings.chatflowsEnabled || settings.xingchiEnabled || settings.freeggEnabled || settings.omniaiEnabled
-    ? `下次检查 ${dateTime(nextAt, scheduleTimeZone)}（${scheduleTimeZone === "UTC" ? "UTC" : "北京时间"}）。离线错过后会补执行。`
+    ? `下次检查 ${dateTime(nextAt, scheduleTimeZone)}（${scheduleTimeZone === "UTC" ? "UTC" : "北京时间"}）`
     : "自动任务已关闭，可随时手动执行。";
   $("logs").replaceChildren();
   for (const entry of logs) {
@@ -333,9 +376,21 @@ for (const site of accountSites) {
       nameField.focus();
       throw new Error("请填写账号名称");
     }
+    $("feedback").textContent = site === "freegg" ? "正在添加 FreeGG 账号，如网站要求安全验证，请在页面完成…"
+      : `正在读取 ${accountSiteNames[site]} 当前登录…`;
     const result = await request({ type: "ADD_ACCOUNT", site, name });
     nameField.value = "";
+    $(`${site}-add-form`).open = false;
     $("feedback").textContent = result.message || `${accountSiteNames[site]}账号已添加`;
+  }));
+}
+
+for (const site of balanceSites) {
+  const button = $(`${site}-refresh-balances`);
+  button.addEventListener("click", () => act(button, async () => {
+    $("feedback").textContent = `正在逐个刷新 ${accountSiteNames[site]} 账号余额…`;
+    const result = await request({ type: "REFRESH_ACCOUNT_BALANCES", site });
+    $("feedback").textContent = result.message;
   }));
 }
 

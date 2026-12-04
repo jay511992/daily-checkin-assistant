@@ -12,11 +12,13 @@ test("Xingchi waits for site-native token restoration after a startup 401", asyn
   await bridge.advance(30);
   bridge.state.token = NEW_TOKEN;
   await bridge.advance(3000);
-  assert.deepEqual(methods(bridge), ["GET", "GET", "POST"]);
-  assert.deepEqual(bridge.state.requests.map(request => request.token), [OLD_TOKEN, NEW_TOKEN, NEW_TOKEN]);
+  assert.deepEqual(methods(bridge), ["GET", "GET", "POST", "GET"]);
+  assert.deepEqual(bridge.state.requests.map(request => request.token), [OLD_TOKEN, NEW_TOKEN, NEW_TOKEN, NEW_TOKEN]);
   assert.equal(bridge.state.results.length, 1);
   assert.equal(bridge.state.results[0].status, "rewarded");
   assert.equal(bridge.state.results[0].amount, 300);
+  assert.equal(bridge.state.results[0].balance, 12.5);
+  assert.equal(bridge.state.requests.at(-1).path, "/auth/me");
   assert.doesNotMatch(JSON.stringify(bridge.state.results), /demo-auth-token/);
 });
 
@@ -25,7 +27,7 @@ test("Xingchi sees a token restored while the rejected request was in flight", a
     if (message.token === OLD_TOKEN) { state.token = NEW_TOKEN; return expiredResponse; }
     return statusResponse(true, { amount: null });
   } });
-  assert.deepEqual(methods(bridge), ["GET", "GET"]);
+  assert.deepEqual(methods(bridge), ["GET", "GET", "GET"]);
   assert.equal(bridge.state.results[0].status, "already_checked_in");
   assert.equal(bridge.state.results[0].amount, null);
 });
@@ -38,7 +40,7 @@ test("Xingchi re-queries after a rejected POST instead of blindly repeating it",
     state.token = NEW_TOKEN;
     return expiredResponse;
   } });
-  assert.deepEqual(methods(bridge), ["GET", "POST", "GET"]);
+  assert.deepEqual(methods(bridge), ["GET", "POST", "GET", "GET"]);
   assert.equal(bridge.state.results[0].status, "already_checked_in");
   assert.equal(bridge.state.results[0].amount, null);
 });
@@ -49,7 +51,7 @@ test("Xingchi rechecks a renewed or switched session between GET and POST", asyn
     if (message.token === OLD_TOKEN) { state.token = NEW_TOKEN; return statusResponse(); }
     return statusResponse(true);
   } });
-  assert.deepEqual(methods(bridge), ["GET", "GET"]);
+  assert.deepEqual(methods(bridge), ["GET", "GET", "GET"]);
   assert.equal(bridge.state.results[0].status, "already_checked_in");
 });
 
@@ -62,7 +64,7 @@ test("Xingchi continues in the same task after a normal manual login", async () 
   assert.deepEqual(methods(bridge), [], "a token alone must not submit from the login page");
   bridge.state.location.pathname = "/dashboard";
   await bridge.advance(3000);
-  assert.deepEqual(methods(bridge), ["GET", "POST"]);
+  assert.deepEqual(methods(bridge), ["GET", "POST", "GET"]);
   assert.equal(bridge.state.results[0].status, "rewarded");
 });
 

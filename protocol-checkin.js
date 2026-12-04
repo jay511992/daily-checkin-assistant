@@ -1,9 +1,11 @@
-export const PROTOCOL_SITES = Object.freeze(["apikey", "chatflows", "xingchi", "omniai"]);
+export const PROTOCOL_SITES = Object.freeze(["apikey", "chatflows", "xingchi", "freegg", "omniai"]);
+export const BALANCE_SITES = Object.freeze(["apikey", "xingchi", "freegg"]);
 
 const ACCOUNT_API = Object.freeze({
   apikey: { origin: "https://apikey.casa", profile: "/api/v1/auth/me" },
   chatflows: { origin: "https://ai.chatflowsai.com", profile: "/api/checkin/status" },
-  xingchi: { origin: "https://api.xingchiapi.com", profile: "/api/v1/user/checkin?timezone=Asia%2FShanghai" },
+  xingchi: { origin: "https://api.xingchiapi.com", profile: "/api/v1/user/checkin?timezone=Asia%2FShanghai", balance: "/api/v1/auth/me" },
+  freegg: { origin: "https://freegg.app", profile: "/api/user/self" },
   omniai: { origin: "https://sub.omniai.cc", profile: "/api/checkin/status" }
 });
 
@@ -20,6 +22,7 @@ function assertToken(site, token) {
 }
 
 async function apiRequest(site, token, path, method = "GET", fetchImpl = fetch, signal) {
+  if (signal?.aborted) throw new Error("cancelled");
   const config = ACCOUNT_API[site];
   const headers = { Accept: "application/json", Authorization: `Bearer ${token}` };
   const options = {
@@ -47,22 +50,26 @@ async function apiRequest(site, token, path, method = "GET", fetchImpl = fetch, 
   if (response.status === 401) throw new Error("needs_login");
   let body;
   try { body = await response.json(); } catch {
+    if (signal?.aborted) throw new Error("cancelled");
     if (response.status === 403) throw new Error("needs_attention");
     throw new Error("invalid_response");
   }
-  if (site === "xingchi" && (response.status === 409 || body?.reason === "CHECKIN_ALREADY_CLAIMED" || body?.code === "CHECKIN_ALREADY_CLAIMED")) {
-    return body;
+  if (signal?.aborted) throw new Error("cancelled");
+  if (body?.code === 401 || ["UNAUTHORIZED", "TOKEN_EXPIRED", "INVALID_TOKEN", "TOKEN_REVOKED", "TOKEN_REFRESH_FAILED"].includes(body?.code)) {
+    throw new Error("needs_login");
   }
-  if (response.status === 401 || body?.code === 401 || body?.code === "UNAUTHORIZED") throw new Error("needs_login");
-  if (response.status === 403) {
+  if (response.status === 403 || body?.code === 403) {
     if (site === "omniai" && body?.message === "每日签到已暂停") throw new Error("unavailable");
     throw new Error("needs_attention");
   }
-  if (!response.ok) throw new Error(response.status >= 500 ? "network" : "invalid_response");
-  if (site !== "xingchi" && "code" in (body || {}) && body.code !== 0) {
-    if (body.code === 409) throw new Error("already_checked_in");
-    throw new Error("invalid_response");
+  if (response.status === 409 || body?.code === 409 || (site === "xingchi" &&
+      (body?.reason === "CHECKIN_ALREADY_CLAIMED" || body?.code === "CHECKIN_ALREADY_CLAIMED"))) {
+    throw new Error(method === "POST" ? "already_checked_in" : "invalid_response");
   }
+  if (!response.ok) throw new Error(response.status >= 500 ? "network" : "invalid_response");
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("invalid_response");
+  if (site === "freegg" && body.success !== true) throw new Error("invalid_response");
+  if (site !== "xingchi" && "code" in body && body.code !== 0) throw new Error("invalid_response");
   return body;
 }
 
@@ -92,7 +99,7 @@ function unauthorizedResult(error) {
 
 function accountMetadata(site, data) {
   if (!data || typeof data !== "object") throw new Error("账号登录状态无效，请重新添加账号");
-  if (site === "apikey") {
+  if (BALANCE_SITES.includes(site)) {
     const id = Number(data.id);
     if (!Number.isSafeInteger(id) || id <= 0) throw new Error("账号登录状态无效，请重新添加账号");
     return { externalId: String(id), identityLabel: typeof data.username === "string" ? data.username.slice(0, 64) : "" };
@@ -107,17 +114,57 @@ function accountMetadata(site, data) {
   return {};
 }
 
+async function accountBalanceDetails(site, token, fetchImpl, signal) {
+  const config = ACCOUNT_API[site];
+  const body = await apiRequest(site, token, config.balance || config.profile, "GET", fetchImpl, signal);
+  const profile = apiKeyData(body);
+  const metadata = accountMetadata(site, profile);
+  let balance = boundedNumber(profile.balance);
+  if (site === "freegg") {
+    const quota = boundedNumber(profile.quota);
+    const settings = apiKeyData(await apiRequest(site, token, "/api/status", "GET", fetchImpl, signal));
+    const quotaPerUnit = boundedNumber(settings?.quota_per_unit);
+    if (quota === null || quotaPerUnit === null || quotaPerUnit <= 0) throw new Error("invalid_response");
+    balance = quota / quotaPerUnit;
+  }
+  if (balance === null || !Number.isFinite(balance)) throw new Error("invalid_response");
+  return { ...metadata, balance };
+}
+
+export async function readProtocolAccountBalance(site, token, fetchImpl = fetch, { expectedExternalId, signal } = {}) {
+  assertToken(site, token);
+  if (!BALANCE_SITES.includes(site)) throw new Error("该站点暂不支持独立刷新余额");
+  try {
+    const profile = await accountBalanceDetails(site, token, fetchImpl, signal);
+    if (expectedExternalId && profile.externalId !== expectedExternalId) throw new Error("needs_login");
+    return { status: "balance_refreshed", ...profile };
+  } catch (error) {
+    return unauthorizedResult(error);
+  }
+}
+
+async function withAccountBalance(site, token, result, fetchImpl, options) {
+  const balance = await readProtocolAccountBalance(site, token, fetchImpl, options);
+  return balance.status === "balance_refreshed"
+    ? { ...result, balance: balance.balance, externalId: balance.externalId }
+    : { ...result, balanceError: balance.status };
+}
+
 export async function validateProtocolAccount(site, token, fetchImpl = fetch) {
   assertToken(site, token);
   try {
+    if (BALANCE_SITES.includes(site)) return await accountBalanceDetails(site, token, fetchImpl);
     const body = await apiRequest(site, token, ACCOUNT_API[site].profile, "GET", fetchImpl);
-    const data = site === "apikey" ? apiKeyData(body) : site === "xingchi" ? xingchiData(body) : wrappedData(body);
+    const data = wrappedData(body);
     return accountMetadata(site, data);
   } catch (error) {
     if (["needs_login", "needs_attention", "unavailable"].includes(error?.message)) {
-      throw new Error(error.message === "needs_login" ? "账号令牌已失效，请重新添加账号"
+      const validationError = new Error(error.message === "needs_login" ? "账号令牌已失效，请重新添加账号"
         : error.message === "unavailable" ? "站点当前暂停签到，暂时无法验证账号"
-          : "站点要求人工验证，请完成验证后重新添加账号");
+          : site === "freegg" ? "FreeGG 授权需要处理，请在网站完成验证后重新添加账号"
+            : "站点要求人工验证，请完成验证后重新添加账号");
+      validationError.code = error.message;
+      throw validationError;
     }
     throw new Error("无法验证账号，请检查站点登录状态和网络");
   }
@@ -134,6 +181,7 @@ function confirmedResult(site, status, amount, balance) {
 export async function runProtocolCheckin(site, token, fetchImpl = fetch, { expectedExternalId, signal } = {}) {
   assertToken(site, token);
   try {
+    if (site === "freegg") return await readProtocolAccountBalance(site, token, fetchImpl, { expectedExternalId, signal });
     let current;
     if (site === "apikey") {
       const user = apiKeyData(await apiRequest(site, token, "/api/v1/auth/me", "GET", fetchImpl, signal));
@@ -156,9 +204,10 @@ export async function runProtocolCheckin(site, token, fetchImpl = fetch, { expec
       if (signal?.aborted) throw new Error("cancelled");
       const claim = apiKeyData(await apiRequest(site, token, "/api/v1/redeem/checkin", "POST", fetchImpl, signal));
       if (!(claim?.checked_in === true || claim?.checkedIn === true)) throw new Error("invalid_response");
-      try { current = apiKeyData(await apiRequest(site, token, "/api/v1/auth/me", "GET", fetchImpl, signal)); } catch {}
+      let updated = null;
+      try { updated = apiKeyData(await apiRequest(site, token, "/api/v1/auth/me", "GET", fetchImpl, signal)); } catch {}
       const amount = boundedNumber(claim.reward) ?? boundedNumber(availability.reward);
-      const balance = boundedNumber(current?.balance);
+      const balance = boundedNumber(updated?.balance);
       const balanceBefore = boundedNumber(user.balance);
       return {
         ...confirmedResult(site, "rewarded", amount, balance),
@@ -187,12 +236,14 @@ export async function runProtocolCheckin(site, token, fetchImpl = fetch, { expec
     }
     if (site === "xingchi") {
       if (typeof current.claimed_today !== "boolean" || typeof current.enabled !== "boolean") throw new Error("invalid_response");
-      if (current.claimed_today === true) return confirmedResult(site, "already_checked_in", boundedNumber(current.amount), null);
+      if (current.claimed_today === true) return await withAccountBalance(site, token,
+        confirmedResult(site, "already_checked_in", boundedNumber(current.amount), null), fetchImpl, { expectedExternalId, signal });
       if (current.enabled !== true) return { status: "unavailable" };
       if (signal?.aborted) throw new Error("cancelled");
       const submitted = xingchiData(await apiRequest(site, token, "/api/v1/user/checkin", "POST", fetchImpl, signal));
       if (submitted?.status?.claimed_today !== true) throw new Error("invalid_response");
-      return confirmedResult(site, "rewarded", boundedNumber(submitted.amount), null);
+      return await withAccountBalance(site, token, confirmedResult(site, "rewarded", boundedNumber(submitted.amount), null),
+        fetchImpl, { expectedExternalId, signal });
     }
     if (site === "omniai") {
       if (typeof current.enabled !== "boolean" || typeof current.can_checkin !== "boolean" || typeof current.checked_in !== "boolean") {
@@ -215,6 +266,26 @@ export async function runProtocolCheckin(site, token, fetchImpl = fetch, { expec
     }
     throw new Error("unsupported_site");
   } catch (error) {
+    if (error?.message === "already_checked_in") {
+      // Another client can claim between our GET and POST. Confirm with a
+      // read-only request; a conflict must never cause another claim POST.
+      try {
+        const path = site === "apikey" ? "/api/v1/redeem/checkin" : ACCOUNT_API[site].profile;
+        const body = await apiRequest(site, token, path, "GET", fetchImpl, signal);
+        const confirmed = site === "apikey" ? apiKeyData(body) : site === "xingchi" ? xingchiData(body) : wrappedData(body);
+        const checkedIn = site === "apikey" ? confirmed?.checked_in === true || confirmed?.checkedIn === true
+          : site === "chatflows" ? confirmed?.can_checkin === false
+            : site === "xingchi" ? confirmed?.claimed_today === true : confirmed?.checked_in === true;
+        if (!checkedIn) throw new Error("invalid_response");
+        const amount = site === "chatflows" ? null : boundedNumber(site === "apikey" ? confirmed.reward : confirmed.amount);
+        const balance = site === "apikey" || site === "xingchi" ? null : boundedNumber(confirmed.balance);
+        const result = confirmedResult(site, "already_checked_in", amount, balance);
+        return BALANCE_SITES.includes(site)
+          ? await withAccountBalance(site, token, result, fetchImpl, { expectedExternalId, signal }) : result;
+      } catch (confirmationError) {
+        return unauthorizedResult(confirmationError);
+      }
+    }
     return unauthorizedResult(error);
   }
 }

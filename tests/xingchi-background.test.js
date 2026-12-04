@@ -29,7 +29,8 @@ async function createWorker(context, response = () => statusResponse()) {
   };
   globalThis.fetch = async (url, options) => {
     requests.push({ url, method: options.method, token: options.headers.Authorization.slice(7) });
-    const result = await response(requests.at(-1));
+    const result = url.endsWith("/auth/me")
+      ? { httpStatus: 200, body: { code: 0, data: { id: 18, balance: 12.5 } } } : await response(requests.at(-1));
     return Response.json(result.body, { status: result.httpStatus ?? 200 });
   };
   context.after(() => {
@@ -65,7 +66,8 @@ test("Xingchi bridge restoration completes through the real worker without a dai
   assert.equal(state.xingchiLastResult.status, "rewarded");
   assert.equal(state.xingchiBlockedDay, null);
   assert.equal(state.xingchiBalance.amount, 300);
-  assert.deepEqual(worker.requests.map(request => request.method), ["GET", "GET", "POST"]);
+  assert.deepEqual(worker.requests.map(request => request.method), ["GET", "GET", "POST", "GET"]);
+  assert.equal(state.xingchiAccountBalance.value, 12.5);
   assert.equal(worker.requests[1].url, `${XINGCHI_API}/api/v1/user/checkin?timezone=Asia%2FShanghai`);
   assert.doesNotMatch(JSON.stringify({ state, logs }), /demo-auth-token/);
 });
@@ -104,6 +106,7 @@ test("Xingchi keeps request validation and rejects stale results", async context
     [{ ...valid, runId: "old-run" }, worker.sender],
     [{ ...valid, method: "DELETE" }, worker.sender],
     [{ ...valid, path: "/auth/refresh" }, worker.sender],
+    [{ ...valid, path: "/auth/me", method: "POST" }, worker.sender],
     [{ ...valid, token: "short" }, worker.sender],
     [{ ...valid, token: "a".repeat(8193) }, worker.sender],
     [{ ...valid, token: 123 }, worker.sender],

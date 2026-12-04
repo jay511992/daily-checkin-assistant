@@ -90,13 +90,21 @@
     return false;
   }
 
+  async function finishWithBalance(status, message, extra, token) {
+    let balance = null;
+    try {
+      const profile = await request("/auth/me", "GET", token);
+      if (profile.ok) balance = amountOrNull(profile.body?.balance);
+    } catch {}
+    finish(status, message, { ...extra, balance });
+  }
+
   async function runCheckin() {
     const initial = await getStatus();
     if (initial.claimedToday) {
-      finish("already_checked_in", `星驰 API 今天已签到${initial.totalAmount === null ? "" : `，累计领取 ${initial.totalAmount} 额度`}`, {
-        amount: initial.amount,
-        balance: null
-      });
+      await finishWithBalance("already_checked_in", `星驰 API 今天已签到${initial.totalAmount === null ? "" : `，累计领取 ${initial.totalAmount} 额度`}`, {
+        amount: initial.amount
+      }, initial.token);
       return;
     }
     if (!initial.enabled) {
@@ -108,7 +116,7 @@
     // before POST instead of submitting against a different login session.
     const { ok, httpStatus, body } = await request("/user/checkin", "POST", initial.token);
     if ((ok || httpStatus === 409) && (body?.reason === "CHECKIN_ALREADY_CLAIMED" || body?.code === "CHECKIN_ALREADY_CLAIMED")) {
-      finish("already_checked_in", "星驰 API 今天已签到");
+      await finishWithBalance("already_checked_in", "星驰 API 今天已签到", {}, initial.token);
       return;
     }
     if (!ok || !body || typeof body !== "object") {
@@ -116,10 +124,9 @@
     }
     if (body.status && typeof body.status === "object" && body.status.claimed_today === true) {
       const reward = amountOrNull(body.amount);
-      finish("rewarded", `星驰 API 签到成功${reward === null ? "" : `，领取 +${reward} 额度`}`, {
-        amount: reward,
-        balance: null
-      });
+      await finishWithBalance("rewarded", `星驰 API 签到成功${reward === null ? "" : `，领取 +${reward} 额度`}`, {
+        amount: reward
+      }, initial.token);
       return;
     }
     throw new Error(typeof body.message === "string" ? body.message.slice(0, 160) : "站点未确认签到成功");

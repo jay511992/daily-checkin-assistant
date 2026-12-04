@@ -64,8 +64,9 @@ test("FreeGG popup links directly to the overview and has labeled time and switc
   assert.ok(link?.includes(`href="${FREEGG_SITE}/dashboard/overview"`));
   assert.match(link, /target="_blank"/);
   assert.match(link, /rel="[^"]*\bnoopener\b/);
-  assert.match(popup, /<label[^>]*><span>FreeGG[^<]*<\/span><input id="freeggEnabled"[^>]*role="switch"/);
-  assert.match(popup, /<label>FreeGG[^<]*北京时间[^<]*<input id="freeggTime" type="time" required/);
+  assert.match(popup, /<label for="freeggEnabled">FreeGG<\/label>/);
+  assert.match(popup, /<input id="freeggEnabled"[^>]*role="switch"/);
+  assert.match(popup, /<input id="freeggTime" type="time" required aria-label="FreeGG[^"]*北京时间/);
   assert.equal([...popup.matchAll(/id="run"/g)].length, 1);
 });
 

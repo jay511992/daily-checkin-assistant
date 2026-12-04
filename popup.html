@@ -7,113 +7,132 @@
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <header>
-    <img src="icons/48.png" width="38" height="38" alt="">
-    <div>
-      <h1>每日签到助手</h1>
-      <nav class="site-links" aria-label="站点直达（在新标签页打开）">
-        <a href="https://ps.air-outer.com/console" target="_blank" rel="noopener noreferrer" title="在新标签页打开 Agent Router 控制台">Agent Router</a>
-        <a href="https://apikey.casa/redeem" target="_blank" rel="noopener noreferrer" title="在新标签页打开 apikey.casa 签到页">apikey.casa</a>
-        <a href="https://ai.chatflowsai.com/checkin/" target="_blank" rel="noopener noreferrer" title="在新标签页打开 ChatflowsAI 签到页">ChatflowsAI</a>
-        <a href="https://xingchiapi.com/dashboard" target="_blank" rel="noopener noreferrer" title="在新标签页打开星驰 API 仪表盘">星驰 API</a>
-        <a href="https://freegg.app/dashboard/overview" target="_blank" rel="noopener noreferrer" title="在新标签页打开 FreeGG 仪表盘">FreeGG</a>
-        <a href="https://sub.omniai.cc/checkin/" target="_blank" rel="noopener noreferrer" title="在新标签页打开 OmniAI 签到页">OmniAI</a>
-      </nav>
-    </div>
+  <header class="app-header">
+    <img src="icons/48.png" width="28" height="28" alt="">
+    <h1>每日签到助手</h1>
+    <button id="run" class="primary" type="button">立即执行</button>
   </header>
   <main>
-    <section class="status" aria-live="polite">
-      <div class="status-top"><span id="status-label">正在读取状态</span><span id="status-dot"></span></div>
+    <section class="task-status" aria-live="polite">
+      <div class="status-top"><span id="status-dot" class="status-dot" aria-hidden="true"></span><span id="status-label">正在读取状态</span></div>
       <p id="status-message">连接扩展后台…</p>
-      <div class="meta" id="last-login"></div>
-      <div class="meta" id="last-reward"></div>
-      <div class="meta balance" id="last-balance"></div>
-      <div class="meta" id="balance-change"></div>
-      <div class="divider"></div>
-      <div class="status-top"><span>apikey.casa</span><span id="apikey-status-dot"></span></div>
-      <p id="apikey-status-message">首次执行时请在任务页手动登录</p>
-      <div class="meta" id="apikey-last-balance"></div>
-      <div class="account-manager" data-account-site="apikey">
+      <div class="task-actions">
+        <button id="open-task" type="button" hidden>打开任务页面</button>
+        <button id="cancel" class="text-button" type="button" hidden>停止</button>
+      </div>
+    </section>
+    <p id="feedback" role="status" aria-live="polite"></p>
+
+    <div class="sites">
+      <section class="site" aria-label="Agent Router">
+        <div class="site-header"><h2><a href="https://ps.air-outer.com/console" target="_blank" rel="noopener noreferrer">Agent Router</a></h2></div>
+        <div class="meta balance" id="last-balance"></div>
+        <details class="account-records">
+          <summary>登录与到账记录</summary>
+          <div class="meta" id="last-login"></div>
+          <div class="meta" id="last-reward"></div>
+          <div class="meta" id="balance-change"></div>
+        </details>
+      </section>
+
+      <section class="site" data-account-site="apikey" aria-label="apikey.casa">
+        <div class="site-header">
+          <h2><span id="apikey-status-dot" class="status-dot" aria-hidden="true"></span><a href="https://apikey.casa/redeem" target="_blank" rel="noopener noreferrer">apikey.casa</a></h2>
+          <button id="apikey-refresh-balances" class="balance-refresh" type="button" hidden>刷新余额</button>
+          <details class="account-editor" id="apikey-add-form">
+            <summary>添加账号</summary>
+            <div class="account-add"><label class="visually-hidden" for="apikey-account-name">apikey.casa 账号名称</label><input id="apikey-account-name" type="text" maxlength="48" placeholder="账号名称" autocomplete="off"><button id="apikey-add-account" type="button">添加账号</button></div>
+            <p class="account-help">先在 apikey.casa 登录，并将该页面切到前台。切换登录后可继续添加。</p>
+          </details>
+        </div>
+        <p class="site-message" id="apikey-status-message">首次执行时请在任务页手动登录</p>
+        <div class="meta" id="apikey-last-balance"></div>
         <div id="apikey-accounts" class="account-list" aria-live="polite"></div>
-        <div class="account-add"><label class="visually-hidden" for="apikey-account-name">apikey.casa 账号名称</label><input id="apikey-account-name" type="text" maxlength="48" placeholder="账号名称" autocomplete="off"><button id="apikey-add-account" type="button">添加账号</button></div>
-      </div>
-      <div class="divider"></div>
-      <div class="status-top"><span>ChatflowsAI</span><span id="chatflows-status-dot"></span></div>
-      <p id="chatflows-status-message">首次执行时请在任务页手动登录</p>
-      <div class="meta" id="chatflows-last-balance"></div>
-      <div class="account-manager" data-account-site="chatflows">
+      </section>
+
+      <section class="site" data-account-site="chatflows" aria-label="ChatflowsAI">
+        <div class="site-header">
+          <h2><span id="chatflows-status-dot" class="status-dot" aria-hidden="true"></span><a href="https://ai.chatflowsai.com/checkin/" target="_blank" rel="noopener noreferrer">ChatflowsAI</a></h2>
+          <details class="account-editor" id="chatflows-add-form">
+            <summary>添加账号</summary>
+            <div class="account-add"><label class="visually-hidden" for="chatflows-account-name">ChatflowsAI 账号名称</label><input id="chatflows-account-name" type="text" maxlength="48" placeholder="账号名称" autocomplete="off"><button id="chatflows-add-account" type="button">添加账号</button></div>
+            <p class="account-help">先在 ChatflowsAI 登录，并将该页面切到前台。切换登录后可继续添加。</p>
+          </details>
+        </div>
+        <p class="site-message" id="chatflows-status-message">首次执行时请在任务页手动登录</p>
+        <div class="meta" id="chatflows-last-balance"></div>
         <div id="chatflows-accounts" class="account-list" aria-live="polite"></div>
-        <div class="account-add"><label class="visually-hidden" for="chatflows-account-name">ChatflowsAI 账号名称</label><input id="chatflows-account-name" type="text" maxlength="48" placeholder="账号名称" autocomplete="off"><button id="chatflows-add-account" type="button">添加账号</button></div>
-      </div>
-      <div class="divider"></div>
-      <div class="status-top"><span>星驰 API</span><span id="xingchi-status-dot"></span></div>
-      <p id="xingchi-status-message">首次执行时请先在星驰 API 页面登录</p>
-      <div class="meta" id="xingchi-last-balance"></div>
-      <div class="account-manager" data-account-site="xingchi">
+      </section>
+
+      <section class="site" data-account-site="xingchi" aria-label="星驰 API">
+        <div class="site-header">
+          <h2><span id="xingchi-status-dot" class="status-dot" aria-hidden="true"></span><a href="https://xingchiapi.com/dashboard" target="_blank" rel="noopener noreferrer">星驰 API</a></h2>
+          <button id="xingchi-refresh-balances" class="balance-refresh" type="button" hidden>刷新余额</button>
+          <details class="account-editor" id="xingchi-add-form">
+            <summary>添加账号</summary>
+            <div class="account-add"><label class="visually-hidden" for="xingchi-account-name">星驰 API 账号名称</label><input id="xingchi-account-name" type="text" maxlength="48" placeholder="账号名称" autocomplete="off"><button id="xingchi-add-account" type="button">添加账号</button></div>
+            <p class="account-help">先在星驰 API 登录，并将仪表盘切到前台。切换登录后可继续添加。</p>
+          </details>
+        </div>
+        <p class="site-message" id="xingchi-status-message">首次执行时请先在星驰 API 页面登录</p>
+        <div class="meta" id="xingchi-last-balance"></div>
+        <div class="meta" id="xingchi-account-balance"></div>
         <div id="xingchi-accounts" class="account-list" aria-live="polite"></div>
-        <div class="account-add"><label class="visually-hidden" for="xingchi-account-name">星驰 API 账号名称</label><input id="xingchi-account-name" type="text" maxlength="48" placeholder="账号名称" autocomplete="off"><button id="xingchi-add-account" type="button">添加账号</button></div>
-      </div>
-    </section>
-    <section class="status freegg-status" aria-labelledby="freegg-status-label" aria-live="polite">
-      <div class="status-top"><h2 id="freegg-status-label">FreeGG</h2><span id="freegg-status-dot" aria-hidden="true"></span></div>
-      <p id="freegg-status-message">正在读取 FreeGG 状态…</p>
-      <div class="meta" id="freegg-last-refresh" hidden></div>
-    </section>
-    <section class="status omniai-status" aria-labelledby="omniai-status-label" aria-live="polite">
-      <div class="status-top"><h2 id="omniai-status-label">OmniAI</h2><span id="omniai-status-dot" aria-hidden="true"></span></div>
-      <p id="omniai-status-message">正在读取 OmniAI 状态…</p>
-      <div class="meta" id="omniai-last-checkin" hidden></div>
-      <div class="account-manager" data-account-site="omniai">
+      </section>
+
+      <section class="site" data-account-site="freegg" aria-labelledby="freegg-status-label">
+        <div class="site-header">
+          <h2><span id="freegg-status-dot" class="status-dot" aria-hidden="true"></span><a id="freegg-status-label" href="https://freegg.app/dashboard/overview" target="_blank" rel="noopener noreferrer">FreeGG</a></h2>
+          <button id="freegg-refresh-balances" class="balance-refresh" type="button" hidden>刷新余额</button>
+          <details class="account-editor" id="freegg-add-form">
+            <summary>添加账号</summary>
+            <div class="account-add"><label class="visually-hidden" for="freegg-account-name">FreeGG 账号名称</label><input id="freegg-account-name" type="text" maxlength="48" placeholder="账号名称" autocomplete="off"><button id="freegg-add-account" type="button">添加账号</button></div>
+            <p class="account-help">先登录 FreeGG 并将页面切到前台。如弹出安全验证，完成后重新打开助手查看账号和余额；切换登录可继续添加。</p>
+          </details>
+        </div>
+        <p class="site-message" id="freegg-status-message">正在读取 FreeGG 状态…</p>
+        <div class="meta" id="freegg-last-refresh" hidden></div>
+        <div id="freegg-accounts" class="account-list" aria-live="polite"></div>
+      </section>
+
+      <section class="site" data-account-site="omniai" aria-labelledby="omniai-status-label">
+        <div class="site-header">
+          <h2><span id="omniai-status-dot" class="status-dot" aria-hidden="true"></span><a id="omniai-status-label" href="https://sub.omniai.cc/checkin/" target="_blank" rel="noopener noreferrer">OmniAI</a></h2>
+          <details class="account-editor" id="omniai-add-form">
+            <summary>添加账号</summary>
+            <div class="account-add"><label class="visually-hidden" for="omniai-account-name">OmniAI 账号名称</label><input id="omniai-account-name" type="text" maxlength="48" placeholder="账号名称" autocomplete="off"><button id="omniai-add-account" type="button">添加账号</button></div>
+            <p class="account-help">先在 OmniAI 登录，并将该页面切到前台。切换登录后可继续添加。</p>
+          </details>
+        </div>
+        <p class="site-message" id="omniai-status-message">正在读取 OmniAI 状态…</p>
+        <div class="meta" id="omniai-last-checkin" hidden></div>
         <div id="omniai-accounts" class="account-list" aria-live="polite"></div>
-        <div class="account-add"><label class="visually-hidden" for="omniai-account-name">OmniAI 账号名称</label><input id="omniai-account-name" type="text" maxlength="48" placeholder="账号名称" autocomplete="off"><button id="omniai-add-account" type="button">添加账号</button></div>
-      </div>
-    </section>
-    <div class="actions">
-      <button id="run" class="primary" type="button">立即执行</button>
-      <button id="open-task" type="button" hidden>打开任务页面</button>
-      <button id="cancel" class="text-button" type="button" hidden>停止</button>
+      </section>
     </div>
-    <section class="settings">
-      <label class="toggle-row"><span>Agent Router 每天自动登录</span><input id="enabled" type="checkbox" role="switch"></label>
-      <div class="time-row">
-        <label>执行时间<input id="time" type="time" required></label>
-        <label>时区<select id="time-zone"><option value="Asia/Shanghai">北京时间 UTC+8</option><option value="UTC">UTC</option></select></label>
+
+    <p class="next" id="next-run"></p>
+    <details class="panel settings" id="settings-panel">
+      <summary>定时与设置</summary>
+      <div class="settings-body">
+        <div class="schedule-heading" aria-hidden="true"><span>每日任务</span><span>执行时间</span><span>启用</span></div>
+        <div class="schedule-row"><label for="enabled">Agent Router</label><input id="time" type="time" required aria-label="Agent Router 执行时间"><input id="enabled" type="checkbox" role="switch"></div>
+        <div class="schedule-row"><label for="apikey-enabled">apikey.casa</label><input id="apikey-time" type="time" required aria-label="apikey.casa 执行时间（北京时间）"><input id="apikey-enabled" type="checkbox" role="switch"></div>
+        <div class="schedule-row"><label for="chatflows-enabled">ChatflowsAI</label><input id="chatflows-time" type="time" min="12:00" required aria-label="ChatflowsAI 执行时间（北京时间，12:00 起）"><input id="chatflows-enabled" type="checkbox" role="switch"></div>
+        <div class="schedule-row"><label for="xingchi-enabled">星驰 API</label><input id="xingchi-time" type="time" required aria-label="星驰 API 执行时间（北京时间）"><input id="xingchi-enabled" type="checkbox" role="switch"></div>
+        <div class="schedule-row"><label for="freeggEnabled">FreeGG</label><input id="freeggTime" type="time" required aria-label="FreeGG 执行时间（北京时间）"><input id="freeggEnabled" type="checkbox" role="switch"></div>
+        <div class="schedule-row"><label for="omniaiEnabled">OmniAI</label><input id="omniaiTime" type="time" required aria-label="OmniAI 执行时间（北京时间）"><input id="omniaiEnabled" type="checkbox" role="switch"></div>
+        <label class="zone-row" for="time-zone">Agent Router 时区<select id="time-zone"><option value="Asia/Shanghai">北京时间 UTC+8</option><option value="UTC">UTC</option></select></label>
+        <p class="settings-help">其余站点使用北京时间；ChatflowsAI 从 12:00 起。按站点顺序逐个处理已添加账号，FreeGG 多账号任务刷新余额。定时执行需 Edge 保持运行，离线错过后会补执行。</p>
+        <label class="check-row"><input id="auto-close" type="checkbox"><span>完成后关闭任务标签页</span></label>
+        <label class="check-row"><input id="notify" type="checkbox"><span>显示结果与待处理通知</span></label>
+        <button id="save" type="button" class="save">保存设置</button>
       </div>
-      <p class="next" id="next-run"></p>
-      <label class="toggle-row"><span>apikey.casa 每天自动签到</span><input id="apikey-enabled" type="checkbox" role="switch"></label>
-      <div class="time-row">
-        <label>apikey.casa 时间（北京时间）<input id="apikey-time" type="time" required></label>
-      </div>
-      <p class="security-note">多账号：在已登录的 apikey.casa 页面添加账号；令牌只保存在本机扩展存储。未添加账号时，仍沿用原单账号任务页流程。</p>
-      <label class="toggle-row"><span>ChatflowsAI 每天自动签到</span><input id="chatflows-enabled" type="checkbox" role="switch"></label>
-      <div class="time-row">
-        <label>ChatflowsAI 时间（北京时间，12:00 起）<input id="chatflows-time" type="time" min="12:00" required></label>
-      </div>
-      <p class="security-note">多账号：在已登录的 ChatflowsAI 页面添加账号；令牌只保存在本机扩展存储。未添加账号时，仍沿用原单账号任务页流程。</p>
-      <label class="toggle-row"><span>星驰 API 每天自动签到</span><input id="xingchi-enabled" type="checkbox" role="switch"></label>
-      <div class="time-row">
-        <label>星驰 API 时间（北京时间）<input id="xingchi-time" type="time" required></label>
-      </div>
-      <p class="security-note">多账号：在已登录的星驰 API 仪表盘添加账号；签到前逐个检查今日状态，只对未签到账号提交。</p>
-      <label class="toggle-row"><span>FreeGG 每天自动签到</span><input id="freeggEnabled" type="checkbox" role="switch"></label>
-      <div class="time-row">
-        <label>FreeGG 时间（北京时间）<input id="freeggTime" type="time" required></label>
-      </div>
-      <label class="toggle-row"><span>OmniAI 每天自动签到</span><input id="omniaiEnabled" type="checkbox" role="switch"></label>
-      <div class="time-row">
-        <label>OmniAI 时间（北京时间）<input id="omniaiTime" type="time" required></label>
-      </div>
-      <p class="security-note">多账号：在已登录的 OmniAI 页面添加账号；签到前逐个检查今日状态，只对可签到账号提交。</p>
-      <label class="check-row"><input id="auto-close" type="checkbox"><span>完成后关闭任务标签页</span></label>
-      <label class="check-row"><input id="notify" type="checkbox"><span>显示结果与待处理通知</span></label>
-      <button id="save" type="button" class="save">保存设置</button>
-      <p id="feedback" aria-live="polite"></p>
-    </section>
-    <details>
-      <summary>最近记录 <button id="clear-logs" type="button" class="text-button">清空</button></summary>
+    </details>
+    <details class="panel logs-panel">
+      <summary>最近记录</summary>
+      <div class="logs-toolbar"><button id="clear-logs" type="button" class="text-button">清空记录</button></div>
       <ol id="logs"></ol>
     </details>
-    <p class="note">添加多账号时，先在对应站点登录并打开账号页面，再将该标签页切到前台后添加；扩展会验证登录状态，并仅在本机扩展存储中保留账号令牌。签到按站点顺序逐个处理已添加账号，不打开签到任务页。定时执行时 Edge 需保持运行。</p>
   </main>
   <script type="module" src="popup.js"></script>
 </body>

@@ -24,6 +24,7 @@ export async function createBridge({ token = OLD_TOKEN, url = "https://xingchiap
     if (transport) return transport(message);
     if (message.type === "XINGCHI_TASK_CONTEXT") return state.context;
     if (message.type === "XINGCHI_API_REQUEST") {
+      if (message.path === "/auth/me") return { ok: true, httpStatus: 200, body: { code: 0, data: { id: 18, balance: 12.5 } } };
       return request ? request(message, state) : message.method === "GET" ? statusResponse() : rewardResponse;
     }
     return { ok: true };

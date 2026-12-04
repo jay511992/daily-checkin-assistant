@@ -6,6 +6,148 @@ import { clock } from "../core.js";
 const siteUrl = "https://sub.omniai.cc/checkin/";
 const validToken = "local-test-token-1234567890";
 
+test("FreeGG authorizes the current logged-in tab and stores the initial balance separately", async context => {
+  const worker = await createProtocolAccountWorker(context, {
+    tabs: [{ id: 8, url: "https://freegg.app/dashboard/overview", active: true, status: "complete" }],
+    authorization: { token: validToken, externalId: "21" },
+    fetch: request => Response.json({ success: true, data: request.url.endsWith("/api/status")
+      ? { quota_per_unit: 500000 } : { id: 21, username: "freegg-a", quota: 1250000 } })
+  });
+  assert.deepEqual(await worker.send({ type: "ADD_ACCOUNT", site: "freegg", name: "FreeGG A" }), { ok: true });
+  const account = worker.stored.accounts[0];
+  assert.equal(worker.stored.accountStates[account.id].balance.value, 2.5);
+  assert.equal(worker.stored.accountStates[account.id].lastSuccessDay, undefined);
+  assert.equal(worker.sentMessages.length, 0);
+  assert.equal(worker.injected.length, 1);
+  assert.equal(worker.injected[0].world, "MAIN");
+  assert.deepEqual(worker.injected[0].target, { tabId: 8, frameIds: [0] });
+  assert.ok(worker.requests.every(request => request.method === "GET" && request.credentials === "omit"));
+  assert.equal("token" in (await worker.snapshot()).accounts[0], false);
+  assert.deepEqual(worker.stored.freeggPendingAuthorizations, {});
+});
+
+test("FreeGG ignores manually supplied tokens and requires the active site tab", async context => {
+  const worker = await createProtocolAccountWorker(context);
+  const result = await worker.send({ type: "ADD_ACCOUNT", site: "freegg", name: "A", token: validToken });
+  assert.match(result.error, /打开并激活 FreeGG/);
+  assert.equal(worker.injected.length, 0);
+  assert.equal(worker.stored.accounts.length, 0);
+});
+
+test("FreeGG retries reuse a pending authorization without exposing it in snapshots", async context => {
+  let available = false;
+  const worker = await createProtocolAccountWorker(context, {
+    tabs: [{ id: 8, url: "https://freegg.app/dashboard/overview", active: true, status: "complete" }],
+    authorization: args => args.pendingIds.includes("21") ? { externalId: "21", reuse: true }
+      : { token: validToken, externalId: "21" },
+    fetch: request => available ? Response.json({ success: true, data: request.url.endsWith("/api/status")
+      ? { quota_per_unit: 500000 } : { id: 21, quota: 1250000 } }) : new Response(null, { status: 503 })
+  });
+  assert.ok((await worker.send({ type: "ADD_ACCOUNT", site: "freegg", name: "A" })).error);
+  assert.equal(worker.stored.freeggPendingAuthorizations["21"], validToken);
+  const snapshot = await worker.snapshot();
+  assert.equal("freeggPendingAuthorizations" in snapshot, false);
+  assert.equal(worker.stored.accounts.length, 0);
+  available = true;
+  assert.deepEqual(await worker.send({ type: "ADD_ACCOUNT", site: "freegg", name: "A" }), { ok: true });
+  assert.equal(worker.stored.accounts.length, 1);
+  assert.deepEqual(worker.stored.freeggPendingAuthorizations, {});
+});
+
+test("FreeGG authorization rejects identity changes and returns safe actionable errors", async context => {
+  const worker = await createProtocolAccountWorker(context, {
+    tabs: [{ id: 8, url: "https://freegg.app/dashboard/overview", active: true, status: "complete" }],
+    authorization: { token: validToken, externalId: "21" },
+    fetch: request => Response.json({ success: true, data: request.url.endsWith("/api/status")
+      ? { quota_per_unit: 500000 } : { id: 22, quota: 1250000 } })
+  });
+  const result = await worker.send({ type: "ADD_ACCOUNT", site: "freegg", name: "A" });
+  assert.match(result.error, /账号.*变化|账号.*不一致/);
+  assert.equal(worker.stored.accounts.length, 0);
+});
+
+test("FreeGG verification leaves popup snapshots available and rejects overlapping additions", async context => {
+  let release;
+  const worker = await createProtocolAccountWorker(context, {
+    tabs: [{ id: 8, url: "https://freegg.app/dashboard/overview", active: true, status: "complete" }],
+    authorization: () => new Promise(resolve => { release = resolve; })
+  });
+  const addition = worker.send({ type: "ADD_ACCOUNT", site: "freegg", name: "A" });
+  await waitFor(() => typeof release === "function");
+  assert.equal((await worker.snapshot()).accounts.length, 0);
+  assert.match((await worker.send({ type: "ADD_ACCOUNT", site: "freegg", name: "B" })).error, /正在.*授权/);
+  release({ error: "cancelled" });
+  assert.match((await addition).error, /取消/);
+  assert.equal(worker.stored.accounts.length, 0);
+});
+
+test("balance refresh isolates accounts and does not alter check-in completion", async context => {
+  const worker = await createProtocolAccountWorker(context, {
+    accounts: [
+      { id: "a", site: "apikey", name: "A", token: validToken, externalId: "17" },
+      { id: "b", site: "apikey", name: "B", token: "{{SECRET_secondaccount}}", externalId: "18" }
+    ],
+    accountStates: { a: { lastSuccessDay: "2000-01-01" } },
+    fetch: request => request.authorization === `Bearer ${validToken}`
+      ? Response.json({ id: 17, balance: 12.5 }) : new Response(null, { status: 401 })
+  });
+  const result = await worker.send({ type: "REFRESH_ACCOUNT_BALANCES", site: "apikey" });
+  assert.equal(result.ok, true);
+  assert.equal(worker.stored.accountStates.a.balance.value, 12.5);
+  assert.equal(worker.stored.accountStates.a.lastSuccessDay, "2000-01-01");
+  assert.equal(worker.stored.accountStates.b.balanceError, "needs_login");
+  assert.equal(worker.created.length, 0);
+  assert.ok(worker.requests.every(request => request.method === "GET"));
+});
+
+test("pending balance requests leave snapshots responsive and merge the latest account state", async context => {
+  let release;
+  const worker = await createProtocolAccountWorker(context, {
+    accounts: [{ id: "a", site: "apikey", name: "A", token: validToken, externalId: "17" }],
+    fetch: () => new Promise(resolve => { release = resolve; })
+  });
+  const refresh = worker.send({ type: "REFRESH_ACCOUNT_BALANCES", site: "apikey" });
+  await waitFor(() => typeof release === "function");
+  assert.equal((await worker.snapshot()).accounts.length, 1);
+  assert.match((await worker.send({ type: "REFRESH_ACCOUNT_BALANCES", site: "apikey" })).error, /正在刷新/);
+  worker.stored.accountStates.a = { lastSuccessDay: "2099-01-01", automaticAttempts: 2 };
+  release(Response.json({ id: 17, balance: 12.5 }));
+  assert.equal((await refresh).ok, true);
+  assert.equal(worker.stored.accountStates.a.balance.value, 12.5);
+  assert.equal(worker.stored.accountStates.a.lastSuccessDay, "2099-01-01");
+  assert.equal(worker.stored.accountStates.a.automaticAttempts, 2);
+});
+
+test("a balance response cannot restore an account removed while the request was pending", async context => {
+  let release;
+  const worker = await createProtocolAccountWorker(context, {
+    accounts: [{ id: "a", site: "apikey", name: "A", token: validToken, externalId: "17" }],
+    fetch: () => new Promise(resolve => { release = resolve; })
+  });
+  const refresh = worker.send({ type: "REFRESH_ACCOUNT_BALANCES", site: "apikey" });
+  await waitFor(() => typeof release === "function");
+  assert.deepEqual(await worker.send({ type: "REMOVE_ACCOUNT", accountId: "a" }), { ok: true });
+  release(Response.json({ id: 17, balance: 12.5 }));
+  assert.equal((await refresh).ok, true);
+  assert.equal(worker.stored.accounts.length, 0);
+  assert.equal("a" in worker.stored.accountStates, false);
+});
+
+test("a delayed balance response preserves a newer balance from another task", async context => {
+  let release;
+  const worker = await createProtocolAccountWorker(context, {
+    accounts: [{ id: "a", site: "apikey", name: "A", token: validToken, externalId: "17" }],
+    fetch: () => new Promise(resolve => { release = resolve; })
+  });
+  const refresh = worker.send({ type: "REFRESH_ACCOUNT_BALANCES", site: "apikey" });
+  await waitFor(() => typeof release === "function");
+  const balance = { value: 99, at: Date.now() + 1 };
+  worker.stored.accountStates.a = { balance, lastSuccessDay: "2099-01-01" };
+  release(Response.json({ id: 17, balance: 12.5 }));
+  assert.equal((await refresh).ok, true);
+  assert.deepEqual(worker.stored.accountStates.a.balance, balance);
+});
+
 function completedLegacySites() {
   const day = clock(Date.now(), "Asia/Shanghai").day;
   return {

@@ -4,14 +4,18 @@ import {
   pendingTaskSequence, nextDueTask, shouldContinueSequence, agentrouterBalanceNeedsRetry,
   callbackRule, validateAuthorization, loginResult, resultForTask, formatBalance, safeName
 } from "./core.js";
-import { PROTOCOL_SITES, validateProtocolAccount, runProtocolCheckin } from "./protocol-checkin.js";
+import { PROTOCOL_SITES, BALANCE_SITES, validateProtocolAccount, readProtocolAccountBalance, runProtocolCheckin } from "./protocol-checkin.js";
 import { XINGCHI_TIME_ZONE, XINGCHI_INTERRUPTED, repairXingchiRecovery } from "./xingchi-status.js";
+import { authorizeFreeggAccount } from "./freegg-account.js";
 
 const ALARMS = { daily: "daily", heartbeat: "heartbeat", retry: "retry", attention: "attention", timeout: "timeout" };
 const FREEGG_INTERRUPTED = { status: "interrupted", message: "FreeGG 上次概览页刷新未完成，将按每日重试限制稍后重试" };
 const OMNIAI_INTERRUPTED = { status: "interrupted", message: "OmniAI 上次签到尚未确认，将按每日重试限制稍后重试" };
 let queue = Promise.resolve();
 const protocolControllers = new Map();
+const refreshingBalanceSites = new Set();
+let addingFreeggAccount = false;
+class AccountActionError extends Error {}
 
 function serial(work) {
   const result = queue.then(work);
@@ -91,7 +95,8 @@ async function schedule() {
       const accountState = accountStates[account.id] || {};
       const enabled = account.site === "apikey" ? settings.apikeyEnabled
         : account.site === "chatflows" ? settings.chatflowsEnabled
-          : account.site === "xingchi" ? settings.xingchiEnabled : settings.omniaiEnabled;
+          : account.site === "xingchi" ? settings.xingchiEnabled
+            : account.site === "freegg" ? settings.freeggEnabled : settings.omniaiEnabled;
       return enabled && accountState.retryAt > Date.now() ? accountState.retryAt : Infinity;
     })
   );
@@ -129,7 +134,7 @@ async function finish(result, payload = {}) {
     if (account) {
       const prefix = run.task;
       const current = accountStates[run.accountId] || {};
-      const success = ["rewarded", "already_checked_in"].includes(result.status);
+      const success = ["rewarded", "already_checked_in", "balance_refreshed"].includes(result.status);
       const updated = {
         ...current,
         lastResult: { ...result, at: now },
@@ -155,6 +160,11 @@ async function finish(result, payload = {}) {
           amount: typeof result.amount === "number" && Number.isFinite(result.amount) ? result.amount : null,
           at: now
         };
+        updated.balanceErrorAt = null;
+        updated.balanceError = null;
+      } else if (BALANCE_SITES.includes(run.task) && success) {
+        updated.balanceErrorAt = now;
+        updated.balanceError = result.balanceError || "error";
       }
       accountStates[run.accountId] = updated;
       await chrome.storage.local.set({ accountStates });
@@ -168,7 +178,15 @@ async function finish(result, payload = {}) {
       state[`${prefix}LastSuccessAt`] = now;
       state[`${prefix}RetryAt`] = null;
       state[`${prefix}BlockedDay`] = null;
-      if (run.task === "xingchi") state.xingchiBalance = { amount: result.amount ?? null, at: now };
+      if (run.task === "xingchi") {
+        state.xingchiBalance = { amount: result.amount ?? null, at: now };
+        if (typeof result.balance === "number" && Number.isFinite(result.balance)) {
+          state.xingchiAccountBalance = { value: result.balance, at: now };
+          state.xingchiBalanceErrorAt = null;
+        } else {
+          state.xingchiBalanceErrorAt = now;
+        }
+      }
     } else {
       const interruptedToday = result.status === "interrupted" && Number.isFinite(run.startedAt) && clock(run.startedAt, taskTimeZone).day === day;
       state[`${prefix}RetryAt`] = result.status === "error" || interruptedToday ? now + RETRY_DELAY : null;
@@ -182,6 +200,9 @@ async function finish(result, payload = {}) {
         amount: typeof result.amount === "number" && Number.isFinite(result.amount) ? result.amount : null,
         at: now
       };
+      if (run.task === "apikey") state.apikeyBalanceErrorAt = null;
+    } else if (run.task === "apikey") {
+      state.apikeyBalanceErrorAt = now;
     }
   } else {
     state.lastResult = { ...result, at: now, username: safeName(payload.username) };
@@ -230,8 +251,8 @@ async function finish(result, payload = {}) {
   await saveState(state);
   await clearRunResources();
   await log(result.status, result.message);
-  await badge(["rewarded", "page_refreshed"].includes(result.status) ? "✓" : result.status === "logged_in" ? "OK" : "!",
-    ["rewarded", "logged_in", "already_checked_in", "page_refreshed"].includes(result.status) ? "#16836a" : "#b77714");
+  await badge(["rewarded", "page_refreshed", "balance_refreshed"].includes(result.status) ? "✓" : result.status === "logged_in" ? "OK" : "!",
+    ["rewarded", "logged_in", "already_checked_in", "page_refreshed", "balance_refreshed"].includes(result.status) ? "#16836a" : "#b77714");
   await schedule();
   await notify(result.message);
   if (typeof closingTabId === "number" && ["rewarded", "logged_in", "already_checked_in", "page_refreshed"].includes(result.status) && settings.autoClose) {
@@ -486,61 +507,195 @@ async function startOmniaiTask(manual, force = false) {
 function protocolSiteOrigin(site) {
   return site === "apikey" ? APIKEY_SITE
     : site === "chatflows" ? CHATFLOWS_SITE
-      : site === "xingchi" ? XINGCHI_SITE : site === "omniai" ? OMNIAI_SITE : null;
+      : site === "xingchi" ? XINGCHI_SITE : site === "freegg" ? FREEGG_SITE : site === "omniai" ? OMNIAI_SITE : null;
 }
 
 function protocolSiteName(site) {
   return site === "apikey" ? "apikey.casa" : site === "chatflows" ? "ChatflowsAI"
-    : site === "xingchi" ? "星驰 API" : "OmniAI";
+    : site === "xingchi" ? "星驰 API" : site === "freegg" ? "FreeGG" : "OmniAI";
 }
 
-async function addProtocolAccount(message) {
-  const { accounts } = await data();
-  const site = message.site;
-  if (!PROTOCOL_SITES.includes(site)) throw new Error("该站点暂不支持多账号协议签到");
+function accountDisplayName(message) {
   const name = safeName(message.name).trim();
-  if (!name || name.length > 64) throw new Error("请填写 1 到 64 个字符的账号名称");
+  if (!name || name.length > 64) throw new AccountActionError("请填写 1 到 64 个字符的账号名称");
+  return name;
+}
+
+async function activeAccountTab(site) {
   let tabs;
   try { tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true }); }
-  catch { throw new Error("请先打开并激活该站点的已登录页面"); }
+  catch { throw new AccountActionError("请先打开并激活该站点的已登录页面"); }
   const tab = tabs.find(item => {
     try { return new URL(item.url).origin === protocolSiteOrigin(site); } catch { return false; }
   });
-  if (!tab || typeof tab.id !== "number") throw new Error(`请先打开并激活 ${protocolSiteName(site)} 的已登录页面`);
-  let captured;
-  try {
-    captured = await chrome.tabs.sendMessage(tab.id, { type: "CAPTURE_PROTOCOL_ACCOUNT_TOKEN", site });
-  } catch {}
-  const token = captured?.token;
-  if (typeof token !== "string" || token.length < 20 || token.length > 8192) {
-    throw new Error("未能从当前页面读取有效登录状态，请确认已登录并重新加载页面");
+  if (!tab || typeof tab.id !== "number" || tab.pendingUrl) {
+    throw new AccountActionError(`请先打开并激活 ${protocolSiteName(site)} 的已登录页面`);
   }
+  return tab;
+}
+
+async function saveProtocolAccount(site, name, token, metadata, extra = {}) {
+  const { accounts, accountStates } = await data();
   if (accounts.some(account => account.site === site && account.token === token)) {
-    throw new Error("这个登录账号已经添加过了");
+    throw new AccountActionError("这个登录账号已经添加过了");
   }
-  let metadata;
-  try { metadata = await validateProtocolAccount(site, token); }
-  catch (error) { throw new Error(error.message); }
+  if (metadata.externalId && accounts.some(account => account.site === site && account.externalId === metadata.externalId)) {
+    throw new AccountActionError("这个登录账号已经添加过了；更新登录状态请先移除旧账号");
+  }
   const account = {
     id: crypto.randomUUID(), site, name, token, createdAt: Date.now(),
     ...(metadata.externalId ? { externalId: metadata.externalId } : {}),
     ...(metadata.identityLabel ? { identityLabel: safeName(metadata.identityLabel) } : {})
   };
-  await chrome.storage.local.set({ accounts: [...accounts, account] });
+  if (typeof metadata.balance === "number") {
+    accountStates[account.id] = { balance: { value: metadata.balance, at: Date.now() }, balanceErrorAt: null };
+  }
+  await chrome.storage.local.set({ accounts: [...accounts, account], accountStates, ...extra });
   await schedule();
   return { ok: true };
+}
+
+async function addProtocolAccount(message) {
+  const site = message.site;
+  if (!PROTOCOL_SITES.includes(site) || site === "freegg") throw new AccountActionError("该站点暂不支持此添加方式");
+  const name = accountDisplayName(message);
+  const tab = await activeAccountTab(site);
+  let captured;
+  try { captured = await chrome.tabs.sendMessage(tab.id, { type: "CAPTURE_PROTOCOL_ACCOUNT_TOKEN", site }); } catch {}
+  const token = captured?.token;
+  if (typeof token !== "string" || token.length < 20 || token.length > 8192) {
+    throw new AccountActionError("未能从当前页面读取有效登录状态，请确认已登录并重新加载页面");
+  }
+  const { accounts } = await data();
+  if (accounts.some(account => account.site === site && account.token === token)) {
+    throw new AccountActionError("这个登录账号已经添加过了");
+  }
+  let metadata;
+  try { metadata = await validateProtocolAccount(site, token); }
+  catch (error) { throw new AccountActionError(error.message); }
+  return saveProtocolAccount(site, name, token, metadata);
+}
+
+async function addFreeggAccount(message) {
+  if (addingFreeggAccount) throw new AccountActionError("正在为 FreeGG 账号授权，请先在网站完成当前验证");
+  addingFreeggAccount = true;
+  try {
+    const name = accountDisplayName(message);
+    const tab = await activeAccountTab("freegg");
+    const { accounts } = await data();
+    const stored = await chrome.storage.local.get(["freeggPendingAuthorizations"]);
+    const pending = stored.freeggPendingAuthorizations || {};
+    let captured;
+    try {
+      const results = await chrome.scripting.executeScript({
+        target: { tabId: tab.id, frameIds: [0] }, world: "MAIN", func: authorizeFreeggAccount,
+        args: [{ name, existingIds: accounts.filter(account => account.site === "freegg").map(account => account.externalId),
+          pendingIds: Object.keys(pending) }]
+      });
+      captured = results.find(result => result.frameId === 0)?.result;
+    } catch { throw new AccountActionError("无法连接 FreeGG 当前页面，请刷新已登录页面后重新添加"); }
+    if (captured?.error) {
+      const errors = {
+        wrong_page: "请先打开并激活 FreeGG 的已登录页面",
+        page_changed: "FreeGG 页面尚未就绪或已更新，请刷新页面后重试；仍失败请反馈版本适配问题",
+        needs_login: "请先在 FreeGG 网站完成登录，再添加账号",
+        duplicate: "这个登录账号已经添加过了；更新登录状态请先移除旧账号",
+        account_changed: "FreeGG 登录账号发生变化，请确认当前账号后重新添加",
+        token_limit: "FreeGG 面板授权数量已满，请在网站安全设置中清理不用的授权后重试",
+        cancelled: "已取消 FreeGG 账号授权，可重新点击添加账号",
+        timeout: "FreeGG 账号授权等待超时，请重新添加并在网站完成安全验证"
+      };
+      throw new AccountActionError(errors[captured.error] || "FreeGG 授权未完成，请检查网站登录、安全验证及网络后重新添加");
+    }
+    const externalId = captured?.externalId;
+    const token = captured?.reuse ? pending[externalId] : captured?.token;
+    if (typeof externalId !== "string" || !/^[1-9]\d*$/.test(externalId) ||
+        typeof token !== "string" || token.length < 20 || token.length > 8192) {
+      throw new AccountActionError("未能读取 FreeGG 当前账号授权，请刷新已登录页面后重新添加");
+    }
+    // Keep an unvalidated new grant out of account snapshots. A network failure
+    // can then be retried without creating another website access token.
+    pending[externalId] = token;
+    await chrome.storage.local.set({ freeggPendingAuthorizations: pending });
+    let metadata;
+    try { metadata = await validateProtocolAccount("freegg", token); }
+    catch (error) {
+      if (error.code === "needs_login") {
+        delete pending[externalId];
+        await chrome.storage.local.set({ freeggPendingAuthorizations: pending });
+      }
+      throw new AccountActionError(error.message);
+    }
+    if (metadata.externalId !== externalId) {
+      delete pending[externalId];
+      await chrome.storage.local.set({ freeggPendingAuthorizations: pending });
+      throw new AccountActionError("FreeGG 返回的账号与当前授权账号不一致，请重新登录后添加");
+    }
+    delete pending[externalId];
+    return await serial(() => saveProtocolAccount("freegg", name, token, metadata, { freeggPendingAuthorizations: pending }));
+  } finally {
+    addingFreeggAccount = false;
+  }
 }
 
 async function removeProtocolAccount(message) {
   const { state, accounts, accountStates } = await data();
   const accountId = message.accountId;
-  if (state.run?.accountId === accountId) throw new Error("账号签到正在进行，结束后再删除");
+  if (state.run?.accountId === accountId) throw new AccountActionError("账号签到正在进行，结束后再删除");
   const nextAccounts = accounts.filter(account => account.id !== accountId);
-  if (nextAccounts.length === accounts.length) throw new Error("找不到这个签到账号");
+  if (nextAccounts.length === accounts.length) throw new AccountActionError("找不到这个签到账号");
   delete accountStates[accountId];
   await chrome.storage.local.set({ accounts: nextAccounts, accountStates });
   await schedule();
   return { ok: true };
+}
+
+async function refreshProtocolBalances(message) {
+  const site = message.site;
+  if (!BALANCE_SITES.includes(site)) throw new AccountActionError("该站点暂不支持独立刷新余额");
+  if (refreshingBalanceSites.has(site)) throw new AccountActionError(`${protocolSiteName(site)} 正在刷新余额，请稍候`);
+  refreshingBalanceSites.add(site);
+  try {
+    const { accounts } = await data();
+    const selected = accounts.filter(account => account.site === site);
+    if (!selected.length) throw new AccountActionError("请先添加要查询余额的账号");
+    let refreshed = 0;
+    let checked = 0;
+    for (const account of selected) {
+      const current = await data();
+      if (!current.accounts.some(item => item.id === account.id && item.token === account.token)) continue;
+      const startedAt = Date.now();
+      const result = await readProtocolAccountBalance(site, account.token, fetch, { expectedExternalId: account.externalId });
+      const receivedAt = Date.now();
+      const retained = await serial(async () => {
+        const latest = await data();
+        if (!latest.accounts.some(item => item.id === account.id && item.token === account.token)) return false;
+        const state = latest.accountStates[account.id] || {};
+        // A check-in can have recorded a newer balance while this GET waited.
+        if (state.balance?.at > startedAt || state.balanceErrorAt > startedAt) return false;
+        if (result.status === "balance_refreshed") {
+          state.balance = { value: result.balance, at: receivedAt };
+          state.balanceErrorAt = null;
+          state.balanceError = null;
+        } else {
+          state.balanceErrorAt = receivedAt;
+          state.balanceError = result.status;
+        }
+        latest.accountStates[account.id] = state;
+        await chrome.storage.local.set({ accountStates: latest.accountStates });
+        return true;
+      });
+      if (retained) {
+        checked++;
+        if (result.status === "balance_refreshed") refreshed++;
+      }
+    }
+    return { ok: true, message: checked
+      ? `${protocolSiteName(site)} 已刷新 ${refreshed}/${checked} 个账号余额${refreshed < checked ? "，其余账号请查看提示" : ""}`
+      : `${protocolSiteName(site)} 余额刷新已结束` };
+  } finally {
+    refreshingBalanceSites.delete(site);
+  }
 }
 
 async function startProtocolAccount(accountId, manual) {
@@ -552,8 +707,8 @@ async function startProtocolAccount(accountId, manual) {
   const now = Date.now();
   const day = clock(now, "Asia/Shanghai").day;
   const current = accountStates[accountId] || {};
-  const automaticAttempts = manual ? current.automaticAttempts || 0
-    : (current.attemptDay === day ? current.automaticAttempts || 0 : 0) + 1;
+  const previousAttempts = current.attemptDay === day ? current.automaticAttempts || 0 : 0;
+  const automaticAttempts = previousAttempts + (manual ? 0 : 1);
   accountStates[accountId] = { ...current, attemptDay: day, automaticAttempts, retryAt: null, blockedDay: null };
   const runId = crypto.randomUUID();
   const controller = new AbortController();
@@ -563,7 +718,7 @@ async function startProtocolAccount(accountId, manual) {
   await clearRunResources();
   await badge("…", "#3566df");
   await chrome.alarms.create(ALARMS.timeout, { when: now + RUN_TIMEOUT });
-  const message = `${manual ? "手动" : "定时"}开始 ${protocolSiteName(account.site)} · ${account.name}`;
+  const message = `${manual ? "手动" : "定时"}开始 ${protocolSiteName(account.site)} · ${account.name}${account.site === "freegg" ? " · 刷新余额" : ""}`;
   await log("protocol_running", message);
   void executeProtocolAccount(runId, account, controller);
   return { started: true };
@@ -603,13 +758,20 @@ function protocolDueState(accountState, site) {
 }
 
 function protocolResultForAccount(site, result) {
+  if (site === "freegg" && result.status === "balance_refreshed") {
+    return { status: "balance_refreshed", message: "FreeGG 账号余额已刷新", balance: result.balance };
+  }
   if (result.status === "unavailable") {
     return { status: "unavailable", message: `${protocolSiteName(site)} 当前暂不可签到` };
   }
   const taskResult = resultForTask(site, result);
-  if (result.status === "error") taskResult.message = `${protocolSiteName(site)} 签到结果未确认，请检查网络或稍后重试`;
-  if (result.status === "needs_login") taskResult.message = `${protocolSiteName(site)} 登录令牌已失效，请从已登录页面重新添加账号`;
-  if (result.status === "needs_attention") taskResult.message = `${protocolSiteName(site)} 需要人工验证，请完成站点验证后重试`;
+  if (["error", "needs_login", "needs_attention", "cancelled"].includes(result.balanceError)) taskResult.balanceError = result.balanceError;
+  if (result.status === "error") taskResult.message = site === "freegg" ? "FreeGG 余额读取失败，请检查登录授权或稍后刷新"
+    : `${protocolSiteName(site)} 签到结果未确认，请检查网络或稍后重试`;
+  if (result.status === "needs_login") taskResult.message = site === "freegg" ? "FreeGG 登录授权已失效，请移除旧账号，在 FreeGG 登录后重新添加"
+    : `${protocolSiteName(site)} 登录令牌已失效，请从已登录页面重新添加账号`;
+  if (result.status === "needs_attention") taskResult.message = site === "freegg" ? "FreeGG 登录授权或站点验证需要处理"
+    : `${protocolSiteName(site)} 需要人工验证，请完成站点验证后重试`;
   return taskResult;
 }
 
@@ -789,8 +951,12 @@ async function recover() {
   }
 }
 
+function isPopupSender(sender) {
+  return !sender.tab && sender.id === chrome.runtime.id && sender.url === chrome.runtime.getURL("popup.html");
+}
+
 async function handleMessage(message, sender) {
-  const fromPopup = !sender.tab && sender.id === chrome.runtime.id && sender.url === chrome.runtime.getURL("popup.html");
+  const fromPopup = isPopupSender(sender);
   if (fromPopup) {
     if (message.type === "SNAPSHOT") {
       const result = await data();
@@ -890,9 +1056,9 @@ async function handleMessage(message, sender) {
   if (message.type === "XINGCHI_API_REQUEST" && state.run.task === "xingchi" && message.runId === state.run.id) {
     if (!/^(GET|POST)$/.test(message.method) || typeof message.token !== "string" ||
         message.token.length < 20 || message.token.length > 8192 ||
-        (message.path !== "/user/checkin")) return { error: "星驰 API 请求参数无效" };
+        !(message.path === "/user/checkin" || (message.path === "/auth/me" && message.method === "GET"))) return { error: "星驰 API 请求参数无效" };
     try {
-      const query = message.method === "GET" ? `?timezone=${encodeURIComponent(XINGCHI_TIME_ZONE)}` : "";
+      const query = message.path === "/user/checkin" && message.method === "GET" ? `?timezone=${encodeURIComponent(XINGCHI_TIME_ZONE)}` : "";
       const response = await fetch(`${XINGCHI_API}/api/v1${message.path}${query}`, {
         method: message.method,
         credentials: "include",
@@ -945,8 +1111,14 @@ async function handleMessage(message, sender) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  serial(() => handleMessage(message, sender)).then(sendResponse).catch(() => {
-    sendResponse({ error: "操作未完成，请重试或查看扩展后台错误" });
+  // Native website verification can outlive the popup; leave the existing
+  // task/message queue available while it waits, and serialize the final save.
+  const popup = isPopupSender(sender);
+  const work = popup && message.type === "ADD_ACCOUNT" && message.site === "freegg" ? addFreeggAccount(message)
+    : popup && message.type === "REFRESH_ACCOUNT_BALANCES" ? refreshProtocolBalances(message)
+      : serial(() => handleMessage(message, sender));
+  work.then(sendResponse).catch(error => {
+    sendResponse({ error: error instanceof AccountActionError ? error.message : "操作未完成，请重试或查看扩展后台错误" });
   });
   return true;
 });

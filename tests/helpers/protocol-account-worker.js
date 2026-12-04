@@ -9,7 +9,7 @@ export async function createProtocolAccountWorker(context, options = {}) {
     state: options.state ?? {}, accounts: options.accounts ?? [], accountStates: options.accountStates ?? {}, logs: []
   };
   const tabs = options.tabs ?? [{ id: 20, url: "https://sub.omniai.cc/checkin/", active: true, status: "complete" }];
-  const sentMessages = [], requests = [], created = [], removed = [], alarms = new Map();
+  const sentMessages = [], requests = [], created = [], removed = [], injected = [], alarms = new Map();
   const previousChrome = globalThis.chrome;
   const previousFetch = globalThis.fetch;
   globalThis.chrome = {
@@ -18,8 +18,15 @@ export async function createProtocolAccountWorker(context, options = {}) {
       onMessage: event("message"), onStartup: event("startup"), onInstalled: event("installed")
     },
     storage: { local: {
-      get: async () => structuredClone(stored),
+      get: async keys => Array.isArray(keys)
+        ? Object.fromEntries(keys.filter(key => key in stored).map(key => [key, structuredClone(stored[key])]))
+        : structuredClone(stored),
       set: async value => Object.assign(stored, structuredClone(value))
+    } },
+    scripting: { executeScript: async details => {
+      injected.push(details);
+      return [{ frameId: 0, result: typeof options.authorization === "function"
+        ? await options.authorization(details.args[0]) : options.authorization }];
     } },
     tabs: {
       query: async () => tabs.filter(tab => tab.active).map(tab => structuredClone(tab)),
@@ -53,6 +60,6 @@ export async function createProtocolAccountWorker(context, options = {}) {
   await import(`../../background.js?protocol-account-test=${++index}`);
   const popup = { id: "test", url: "chrome-extension://test/popup.html" };
   const send = (message, sender = popup) => new Promise(resolve => listeners.message(message, sender, resolve));
-  return { stored, listeners, tabs, sentMessages, requests, created, removed, alarms, popup, send,
+  return { stored, listeners, tabs, sentMessages, requests, created, removed, injected, alarms, popup, send,
     snapshot: () => send({ type: "SNAPSHOT" }) };
 }

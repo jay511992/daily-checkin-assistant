@@ -58,8 +58,9 @@ test("OmniAI links to check-in and has labeled time and switch controls", () => 
   assert.ok(link?.includes(`href="${OMNIAI_SITE}/checkin/"`));
   assert.match(link, /target="_blank"/);
   assert.match(link, /rel="[^"]*\bnoopener\b/);
-  assert.match(popup, /<label[^>]*><span>OmniAI[^<]*<\/span><input id="omniaiEnabled"[^>]*role="switch"/);
-  assert.match(popup, /<label>OmniAI[^<]*北京时间[^<]*<input id="omniaiTime" type="time" required/);
+  assert.match(popup, /<label for="omniaiEnabled">OmniAI<\/label>/);
+  assert.match(popup, /<input id="omniaiEnabled"[^>]*role="switch"/);
+  assert.match(popup, /<input id="omniaiTime" type="time" required aria-label="OmniAI[^"]*北京时间/);
 });
 
 test("OmniAI settings load, validate, preserve unsaved edits and round-trip", async context => {
