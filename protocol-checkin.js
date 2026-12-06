@@ -99,19 +99,9 @@ function unauthorizedResult(error) {
 
 function accountMetadata(site, data) {
   if (!data || typeof data !== "object") throw new Error("账号登录状态无效，请重新添加账号");
-  if (BALANCE_SITES.includes(site)) {
-    const id = Number(data.id);
-    if (!Number.isSafeInteger(id) || id <= 0) throw new Error("账号登录状态无效，请重新添加账号");
-    return { externalId: String(id), identityLabel: typeof data.username === "string" ? data.username.slice(0, 64) : "" };
-  }
-  if (site === "chatflows" || site === "omniai") {
-    if (typeof data.can_checkin !== "boolean") throw new Error("账号登录状态无效，请重新添加账号");
-    return {};
-  }
-  if (typeof data.enabled !== "boolean" || typeof data.claimed_today !== "boolean") {
-    throw new Error("账号登录状态无效，请重新添加账号");
-  }
-  return {};
+  const id = Number(data.id);
+  if (!Number.isSafeInteger(id) || id <= 0) throw new Error("账号登录状态无效，请重新添加账号");
+  return { externalId: String(id), identityLabel: typeof data.username === "string" ? data.username.slice(0, 64) : "" };
 }
 
 async function accountBalanceDetails(site, token, fetchImpl, signal) {
@@ -154,12 +144,13 @@ export async function validateProtocolAccount(site, token, fetchImpl = fetch) {
   assertToken(site, token);
   try {
     if (BALANCE_SITES.includes(site)) return await accountBalanceDetails(site, token, fetchImpl);
-    const body = await apiRequest(site, token, ACCOUNT_API[site].profile, "GET", fetchImpl);
-    const data = wrappedData(body);
+    const body = await apiRequest(site, token, "/api/v1/auth/me", "GET", fetchImpl);
+    const data = apiKeyData(body);
     return accountMetadata(site, data);
   } catch (error) {
     if (["needs_login", "needs_attention", "unavailable"].includes(error?.message)) {
-      const validationError = new Error(error.message === "needs_login" ? "账号令牌已失效，请重新添加账号"
+      const validationError = new Error(error.message === "needs_login" ? site === "freegg"
+        ? "账号令牌已失效，请重新添加账号" : "账号登录已失效，请在网站重新登录并刷新页面后重试"
         : error.message === "unavailable" ? "站点当前暂停签到，暂时无法验证账号"
           : site === "freegg" ? "FreeGG 授权需要处理，请在网站完成验证后重新添加账号"
             : "站点要求人工验证，请完成验证后重新添加账号");

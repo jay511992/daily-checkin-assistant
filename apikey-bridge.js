@@ -4,7 +4,12 @@
         message?.type !== "CAPTURE_PROTOCOL_ACCOUNT_TOKEN" || message.site !== "apikey") return undefined;
     try {
       const token = localStorage.getItem("auth_token");
-      return typeof token === "string" && token.length >= 20 && token.length <= 8192 ? { token } : undefined;
+      if (typeof token !== "string" || token.length < 20 || token.length > 8192) return undefined;
+      const refreshToken = localStorage.getItem("refresh_token");
+      const expiresAt = Number(localStorage.getItem("token_expires_at"));
+      return { token,
+        ...(typeof refreshToken === "string" && refreshToken.length >= 20 && refreshToken.length <= 8192 ? { refreshToken } : {}),
+        ...(Number.isFinite(expiresAt) && expiresAt > 0 ? { expiresAt } : {}) };
     } catch { return undefined; }
   };
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {

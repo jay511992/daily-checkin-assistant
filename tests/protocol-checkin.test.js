@@ -12,9 +12,9 @@ function response(data, httpStatus = 200) {
 
 const sites = [
   ["apikey", "https://apikey.casa/api/v1/auth/me", { id: 17, username: "alpha", balance: 12.5 }],
-  ["chatflows", "https://ai.chatflowsai.com/api/checkin/status", { can_checkin: true, balance: 100 }],
+  ["chatflows", "https://ai.chatflowsai.com/api/v1/auth/me", { id: 19, username: "gamma" }],
   ["xingchi", "https://api.xingchiapi.com/api/v1/auth/me", { id: 18, username: "beta", balance: 9.5 }],
-  ["omniai", "https://sub.omniai.cc/api/checkin/status", { enabled: true, can_checkin: true, checked_in: false }]
+  ["omniai", "https://sub.omniai.cc/api/v1/auth/me", { id: 20, username: "delta" }]
 ];
 
 test("validates a captured account token with its site's read-only endpoint", async () => {
@@ -30,7 +30,8 @@ test("validates a captured account token with its site's read-only endpoint", as
     assert.equal(calls[0].options.credentials, "omit");
     assert.equal(calls[0].options.headers.Authorization, `Bearer ${token}`);
     assert.deepEqual(result, site === "apikey" ? { externalId: "17", identityLabel: "alpha", balance: 12.5 }
-      : site === "xingchi" ? { externalId: "18", identityLabel: "beta", balance: 9.5 } : {});
+      : site === "xingchi" ? { externalId: "18", identityLabel: "beta", balance: 9.5 }
+        : site === "chatflows" ? { externalId: "19", identityLabel: "gamma" } : { externalId: "20", identityLabel: "delta" });
   }
 });
 

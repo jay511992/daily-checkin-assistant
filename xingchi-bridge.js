@@ -4,7 +4,12 @@
         message?.type !== "CAPTURE_PROTOCOL_ACCOUNT_TOKEN" || message.site !== "xingchi") return;
     try {
       const token = localStorage.getItem("auth_token");
-      if (typeof token === "string" && token.length >= 20 && token.length <= 8192) sendResponse({ token });
+      if (typeof token !== "string" || token.length < 20 || token.length > 8192) return;
+      const refreshToken = localStorage.getItem("refresh_token");
+      const expiresAt = Number(localStorage.getItem("token_expires_at"));
+      sendResponse({ token,
+        ...(typeof refreshToken === "string" && refreshToken.length >= 20 && refreshToken.length <= 8192 ? { refreshToken } : {}),
+        ...(Number.isFinite(expiresAt) && expiresAt > 0 ? { expiresAt } : {}) });
     } catch {}
   });
 

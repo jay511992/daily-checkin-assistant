@@ -89,6 +89,21 @@ test("account balance remains visible separately from a failed check-in", async 
   assert.match(row.children.find(item => item.className === "account-row-result").textContent, /结果未确认/);
 });
 
+test("saved protocol accounts can update their login by account ID without deleting records", async context => {
+  const { element, requests } = await loadPopup(context, {
+    settings: {}, state: {}, logs: [],
+    accounts: [{ id: "api-a", site: "apikey", name: "A" }, { id: "free-a", site: "freegg", name: "Free A" }],
+    accountStates: { "api-a": { lastResult: { status: "needs_login" } } }
+  });
+  const update = element("apikey-accounts").children[0].children.find(item => item.className === "account-row-login");
+  assert.ok(update);
+  await update.click();
+  assert.deepEqual(requests.find(message => message.type === "UPDATE_ACCOUNT_LOGIN"), { type: "UPDATE_ACCOUNT_LOGIN", accountId: "api-a" });
+  assert.match(element("feedback").textContent, /登录已更新/);
+  assert.equal(requests.some(message => message.type === "REMOVE_ACCOUNT"), false);
+  assert.equal(element("freegg-accounts").children[0].children.some(item => item.className === "account-row-login"), false);
+});
+
 test("popup lists token-free account identity and independent result using text nodes", async context => {
   const { element, renderAccounts } = await loadPopup(context, { settings: {}, state: {}, logs: [], accounts: [], accountStates: {} });
   await renderAccounts([

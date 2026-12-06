@@ -7,6 +7,7 @@ import {
 import { PROTOCOL_SITES, BALANCE_SITES, validateProtocolAccount, readProtocolAccountBalance, runProtocolCheckin } from "./protocol-checkin.js";
 import { XINGCHI_TIME_ZONE, XINGCHI_INTERRUPTED, repairXingchiRecovery } from "./xingchi-status.js";
 import { authorizeFreeggAccount } from "./freegg-account.js";
+import { refreshProtocolSession } from "./protocol-session.js";
 
 const ALARMS = { daily: "daily", heartbeat: "heartbeat", retry: "retry", attention: "attention", timeout: "timeout" };
 const FREEGG_INTERRUPTED = { status: "interrupted", message: "FreeGG 上次概览页刷新未完成，将按每日重试限制稍后重试" };
@@ -14,6 +15,7 @@ const OMNIAI_INTERRUPTED = { status: "interrupted", message: "OmniAI 上次签�
 let queue = Promise.resolve();
 const protocolControllers = new Map();
 const refreshingBalanceSites = new Set();
+const accountSessionQueues = new Map();
 let addingFreeggAccount = false;
 class AccountActionError extends Error {}
 
@@ -534,16 +536,27 @@ async function activeAccountTab(site) {
   return tab;
 }
 
-async function saveProtocolAccount(site, name, token, metadata, extra = {}) {
+function capturedSession(captured) {
+  const validToken = value => typeof value === "string" && value.length >= 20 && value.length <= 8192;
+  if (!validToken(captured?.token)) {
+    throw new AccountActionError("未能从当前页面读取有效登录状态，请确认已登录并重新加载页面");
+  }
+  return { token: captured.token,
+    ...(validToken(captured.refreshToken) ? { refreshToken: captured.refreshToken } : {}),
+    ...(Number.isFinite(captured.expiresAt) && captured.expiresAt > 0 ? { expiresAt: captured.expiresAt } : {}) };
+}
+
+async function saveProtocolAccount(site, name, session, metadata, extra = {}) {
   const { accounts, accountStates } = await data();
-  if (accounts.some(account => account.site === site && account.token === token)) {
+  if (accounts.some(account => account.site === site && account.token === session.token)) {
     throw new AccountActionError("这个登录账号已经添加过了");
   }
   if (metadata.externalId && accounts.some(account => account.site === site && account.externalId === metadata.externalId)) {
-    throw new AccountActionError("这个登录账号已经添加过了；更新登录状态请先移除旧账号");
+    throw new AccountActionError(site === "freegg" ? "这个登录账号已经添加过了；更新登录状态请先移除旧账号"
+      : "这个登录账号已经添加过了，请在原账号记录点击“更新登录”");
   }
   const account = {
-    id: crypto.randomUUID(), site, name, token, createdAt: Date.now(),
+    id: crypto.randomUUID(), site, name, ...session, createdAt: Date.now(), sessionUpdatedAt: Date.now(),
     ...(metadata.externalId ? { externalId: metadata.externalId } : {}),
     ...(metadata.identityLabel ? { identityLabel: safeName(metadata.identityLabel) } : {})
   };
@@ -559,21 +572,72 @@ async function addProtocolAccount(message) {
   const site = message.site;
   if (!PROTOCOL_SITES.includes(site) || site === "freegg") throw new AccountActionError("该站点暂不支持此添加方式");
   const name = accountDisplayName(message);
+  const { session, metadata } = await captureAndValidateProtocolSession(site);
+  return saveProtocolAccount(site, name, session, metadata);
+}
+
+async function captureAndValidateProtocolSession(site) {
   const tab = await activeAccountTab(site);
   let captured;
   try { captured = await chrome.tabs.sendMessage(tab.id, { type: "CAPTURE_PROTOCOL_ACCOUNT_TOKEN", site }); } catch {}
-  const token = captured?.token;
-  if (typeof token !== "string" || token.length < 20 || token.length > 8192) {
-    throw new AccountActionError("未能从当前页面读取有效登录状态，请确认已登录并重新加载页面");
-  }
-  const { accounts } = await data();
-  if (accounts.some(account => account.site === site && account.token === token)) {
-    throw new AccountActionError("这个登录账号已经添加过了");
-  }
+  let session = capturedSession(captured);
   let metadata;
-  try { metadata = await validateProtocolAccount(site, token); }
-  catch (error) { throw new AccountActionError(error.message); }
-  return saveProtocolAccount(site, name, token, metadata);
+  try { metadata = await validateProtocolAccount(site, session.token); }
+  catch (error) {
+    if (error.code !== "needs_login") throw new AccountActionError(error.message);
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: tab.id, frameIds: [0] }, world: "MAIN", func: refreshProtocolSession,
+      args: [{ site, ...session, page: true }]
+    });
+    const refreshed = results.find(result => result.frameId === 0)?.result;
+    if (refreshed?.status !== "refreshed") throw new AccountActionError(error.message);
+    session = capturedSession(refreshed);
+    try { metadata = await validateProtocolAccount(site, session.token); }
+    catch (validationError) { throw new AccountActionError(validationError.message); }
+  }
+  return { session, metadata, capturedToken: captured.token };
+}
+
+async function updateProtocolAccountLogin(message) {
+  const { accounts, state, accountStates } = await data();
+  const account = accounts.find(item => item.id === message.accountId);
+  if (!account || account.site === "freegg") throw new AccountActionError("找不到可更新登录的签到账号");
+  if (state.run?.accountId === account.id || accountSessionQueues.has(account.id)) {
+    throw new AccountActionError("账号任务正在进行，结束后再更新登录");
+  }
+  const { session, metadata, capturedToken } = await captureAndValidateProtocolSession(account.site);
+  let expectedExternalId = account.externalId;
+  if (!expectedExternalId && capturedToken !== account.token) {
+    try { expectedExternalId = (await validateProtocolAccount(account.site, account.token)).externalId; }
+    catch (error) {
+      if (error.code !== "needs_login") throw new AccountActionError(error.message);
+      throw new AccountActionError("旧账号记录缺少身份信息，原登录也已失效，无法确认是同一账号；请移除这条记录后重新添加");
+    }
+  }
+  if (expectedExternalId && expectedExternalId !== metadata.externalId) {
+    throw new AccountActionError("当前网站账号与这条记录不一致，请切换到对应账号后更新登录");
+  }
+  if (accounts.some(item => item.id !== account.id && item.site === account.site &&
+      (item.externalId === metadata.externalId || item.token === session.token))) {
+    throw new AccountActionError("这个网站账号已经保存在另一条记录中");
+  }
+  delete account.refreshToken;
+  delete account.expiresAt;
+  Object.assign(account, session, { externalId: metadata.externalId, identityLabel: safeName(metadata.identityLabel), sessionUpdatedAt: Date.now() });
+  const current = accountStates[account.id] || {};
+  Object.assign(current, { blockedDay: null, retryAt: null, attemptDay: null, automaticAttempts: 0 });
+  if (current.lastResult?.status === "needs_login") {
+    current.lastResult = { status: "logged_in", message: "登录已更新，请重新执行签到", at: Date.now() };
+  }
+  if (typeof metadata.balance === "number") {
+    current.balance = { value: metadata.balance, at: Date.now() };
+    current.balanceErrorAt = null;
+    current.balanceError = null;
+  }
+  accountStates[account.id] = current;
+  await chrome.storage.local.set({ accounts, accountStates });
+  await schedule();
+  return { ok: true };
 }
 
 async function addFreeggAccount(message) {
@@ -632,7 +696,7 @@ async function addFreeggAccount(message) {
       throw new AccountActionError("FreeGG 返回的账号与当前授权账号不一致，请重新登录后添加");
     }
     delete pending[externalId];
-    return await serial(() => saveProtocolAccount("freegg", name, token, metadata, { freeggPendingAuthorizations: pending }));
+    return await serial(() => saveProtocolAccount("freegg", name, { token }, metadata, { freeggPendingAuthorizations: pending }));
   } finally {
     addingFreeggAccount = false;
   }
@@ -665,11 +729,12 @@ async function refreshProtocolBalances(message) {
       const current = await data();
       if (!current.accounts.some(item => item.id === account.id && item.token === account.token)) continue;
       const startedAt = Date.now();
-      const result = await readProtocolAccountBalance(site, account.token, fetch, { expectedExternalId: account.externalId });
+      const { result, account: activeAccount } = await withProtocolAccountSession(account.id, current =>
+        readProtocolAccountBalance(site, current.token, fetch, { expectedExternalId: current.externalId }));
       const receivedAt = Date.now();
       const retained = await serial(async () => {
         const latest = await data();
-        if (!latest.accounts.some(item => item.id === account.id && item.token === account.token)) return false;
+        if (!activeAccount || !latest.accounts.some(item => item.id === account.id && item.token === activeAccount.token)) return false;
         const state = latest.accountStates[account.id] || {};
         // A check-in can have recorded a newer balance while this GET waited.
         if (state.balance?.at > startedAt || state.balanceErrorAt > startedAt) return false;
@@ -726,10 +791,10 @@ async function startProtocolAccount(accountId, manual) {
 
 async function executeProtocolAccount(runId, account, controller) {
   try {
-    const result = await runProtocolCheckin(account.site, account.token, fetch, {
-      expectedExternalId: account.externalId,
+    const { result } = await withProtocolAccountSession(account.id, current => runProtocolCheckin(current.site, current.token, fetch, {
+      expectedExternalId: current.externalId,
       signal: controller.signal
-    });
+    }), controller.signal);
     await serial(async () => {
       const { state } = await data();
       if (state.run?.id !== runId || state.run.stage !== "protocol" || state.run.accountId !== account.id) return;
@@ -744,6 +809,110 @@ async function executeProtocolAccount(runId, account, controller) {
     });
   } finally {
     protocolControllers.delete(runId);
+  }
+}
+
+async function renewProtocolAccountSession(account, signal) {
+  let tabs = [];
+  try { tabs = await chrome.tabs.query({ url: `${protocolSiteOrigin(account.site)}/*` }); } catch {}
+  for (const tab of tabs) {
+    try {
+      if (new URL(tab.url).origin !== protocolSiteOrigin(account.site) || tab.pendingUrl) continue;
+      const results = await chrome.scripting.executeScript({
+        target: { tabId: tab.id, frameIds: [0] }, world: "MAIN", func: refreshProtocolSession,
+        args: [{ site: account.site, token: account.token, refreshToken: account.refreshToken,
+          externalId: account.externalId, page: true }]
+      });
+      const result = results.find(item => item.frameId === 0)?.result;
+      if (result && result.status !== "unavailable") return result;
+    } catch {}
+  }
+  return refreshProtocolSession(account, { signal });
+}
+
+async function inProtocolAccountQueue(accountId, operation) {
+  const previous = accountSessionQueues.get(accountId) || Promise.resolve();
+  const work = previous.catch(() => {}).then(operation);
+  accountSessionQueues.set(accountId, work);
+  try { return await work; }
+  finally { if (accountSessionQueues.get(accountId) === work) accountSessionQueues.delete(accountId); }
+}
+
+async function withProtocolAccountSession(accountId, operation, signal) {
+  return inProtocolAccountQueue(accountId, async () => {
+    let account = (await data()).accounts.find(item => item.id === accountId);
+    if (!account || signal?.aborted) return { account, result: { status: "cancelled" } };
+    let result = await operation(account);
+    if (account.site === "freegg" || (result.status !== "needs_login" && result.balanceError !== "needs_login")) return { account, result };
+    const renewed = await renewProtocolAccountSession(account, signal);
+    if (renewed.status !== "refreshed") return { account, result: result.balanceError
+      ? { ...result, balanceError: renewed.status } : { status: renewed.status } };
+    const session = capturedSession(renewed);
+    const saved = await serial(async () => {
+      const { accounts, accountStates } = await data();
+      const current = accounts.find(item => item.id === accountId && item.token === account.token && item.refreshToken === account.refreshToken);
+      if (!current) return null;
+      delete current.refreshToken;
+      delete current.expiresAt;
+      Object.assign(current, session, { sessionUpdatedAt: Date.now() });
+      restoreProtocolLoginState(accountStates[accountId]);
+      await chrome.storage.local.set({ accounts, accountStates });
+      return current;
+    });
+    if (!saved || signal?.aborted) return { account: saved, result: { status: "cancelled" } };
+    account = saved;
+    if (result.balanceError) {
+      const balance = await readProtocolAccountBalance(account.site, account.token, fetch, { expectedExternalId: account.externalId, signal });
+      if (balance.status === "balance_refreshed") {
+        delete result.balanceError;
+        result.balance = balance.balance;
+        result.externalId = balance.externalId;
+      } else result.balanceError = balance.status;
+    } else result = await operation(account);
+    return { account, result };
+  });
+}
+
+async function syncProtocolAccountSession(message, sender) {
+  const site = message.site;
+  if (!PROTOCOL_SITES.includes(site) || site === "freegg" || sender.id !== chrome.runtime.id || sender.frameId !== 0 || !sender.tab) return {};
+  try {
+    if (new URL(sender.url).origin !== protocolSiteOrigin(site) ||
+        new URL(sender.tab.url).origin !== protocolSiteOrigin(site) || sender.tab.pendingUrl) return {};
+  } catch { return {}; }
+  let session;
+  try { session = capturedSession(message); } catch { return {}; }
+  if (!session.refreshToken || !session.expiresAt || !/^[1-9]\d*$/.test(message.externalId)) return {};
+  const observedAt = Number.isFinite(message.observedAt) ? message.observedAt : Date.now();
+  const { accounts } = await data();
+  const account = accounts.find(item => item.site === site && (item.externalId === message.externalId || item.token === session.token));
+  if (!account) return { ok: true };
+  return inProtocolAccountQueue(account.id, async () => {
+    const current = (await data()).accounts.find(item => item.id === account.id);
+    const laterExpiry = current?.expiresAt && session.expiresAt > current.expiresAt;
+    if (!current || (current.expiresAt && session.expiresAt < current.expiresAt) ||
+        (!laterExpiry && current.sessionUpdatedAt && observedAt < current.sessionUpdatedAt) ||
+        (current.token === session.token && current.refreshToken === session.refreshToken)) return { ok: true };
+    let metadata;
+    try { metadata = await validateProtocolAccount(site, session.token); } catch { return { ok: false }; }
+    if (metadata.externalId !== message.externalId || (current.externalId && metadata.externalId !== current.externalId)) return {};
+    return serial(async () => {
+      const latest = await data();
+      const saved = latest.accounts.find(item => item.id === account.id && item.token === current.token && item.refreshToken === current.refreshToken);
+      if (!saved) return { ok: true };
+      // Order queued snapshots by observation, not by the end of identity verification.
+      Object.assign(saved, session, { externalId: metadata.externalId, identityLabel: safeName(metadata.identityLabel), sessionUpdatedAt: observedAt });
+      restoreProtocolLoginState(latest.accountStates[saved.id]);
+      await chrome.storage.local.set({ accounts: latest.accounts, accountStates: latest.accountStates });
+      return { ok: true };
+    });
+  });
+}
+
+function restoreProtocolLoginState(state) {
+  if (state?.lastResult?.status === "needs_login") {
+    Object.assign(state, { blockedDay: null, retryAt: null,
+      lastResult: { status: "logged_in", message: "登录已恢复，可继续签到", at: Date.now() } });
   }
 }
 
@@ -769,7 +938,7 @@ function protocolResultForAccount(site, result) {
   if (result.status === "error") taskResult.message = site === "freegg" ? "FreeGG 余额读取失败，请检查登录授权或稍后刷新"
     : `${protocolSiteName(site)} 签到结果未确认，请检查网络或稍后重试`;
   if (result.status === "needs_login") taskResult.message = site === "freegg" ? "FreeGG 登录授权已失效，请移除旧账号，在 FreeGG 登录后重新添加"
-    : `${protocolSiteName(site)} 登录令牌已失效，请从已登录页面重新添加账号`;
+    : `${protocolSiteName(site)} 登录授权已失效，请登录对应账号后点击“更新登录”`;
   if (result.status === "needs_attention") taskResult.message = site === "freegg" ? "FreeGG 登录授权或站点验证需要处理"
     : `${protocolSiteName(site)} 需要人工验证，请完成站点验证后重试`;
   return taskResult;
@@ -975,7 +1144,7 @@ async function handleMessage(message, sender) {
       const accountStates = Object.fromEntries(Object.entries(result.accountStates).map(([id, value]) => [id, structuredClone(value)]));
       return {
         ...result,
-        accounts: result.accounts.map(({ token: _token, ...account }) => account),
+        accounts: result.accounts.map(({ token: _token, refreshToken, ...account }) => ({ ...account, canRefresh: Boolean(refreshToken) })),
         accountStates,
         nextAt: Number.isFinite(next) ? next : null
       };
@@ -988,6 +1157,7 @@ async function handleMessage(message, sender) {
     }
     if (message.type === "RUN_NOW") return startSequence(true);
     if (message.type === "ADD_ACCOUNT") return addProtocolAccount(message);
+    if (message.type === "UPDATE_ACCOUNT_LOGIN") return updateProtocolAccountLogin(message);
     if (message.type === "REMOVE_ACCOUNT") return removeProtocolAccount(message);
     if (message.type === "FOCUS_TASK") return focusTask();
     if (message.type === "CANCEL") {
@@ -1116,6 +1286,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const popup = isPopupSender(sender);
   const work = popup && message.type === "ADD_ACCOUNT" && message.site === "freegg" ? addFreeggAccount(message)
     : popup && message.type === "REFRESH_ACCOUNT_BALANCES" ? refreshProtocolBalances(message)
+    : !popup && message.type === "SYNC_PROTOCOL_ACCOUNT_SESSION" ? syncProtocolAccountSession(message, sender)
       : serial(() => handleMessage(message, sender));
   work.then(sendResponse).catch(error => {
     sendResponse({ error: error instanceof AccountActionError ? error.message : "操作未完成，请重试或查看扩展后台错误" });

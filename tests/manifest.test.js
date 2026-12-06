@@ -105,7 +105,7 @@ test("Xingchi checks claimed_today and gates its API call through the task tab",
   assert.match(xingchiBridge, /if \(!ok \|\| !body/);
   assert.doesNotMatch(xingchiBridge, /if \(!response\.ok/);
   assert.match(xingchiBridge, /XINGCHI_RESULT/);
-  assert.doesNotMatch(xingchiBridge, /chrome\.cookies|cookies\.get|localStorage\.setItem|\/auth\/refresh|refresh_token/);
+  assert.doesNotMatch(xingchiBridge, /chrome\.cookies|cookies\.get|localStorage\.setItem|\/auth\/refresh/);
   assert.match(xingchiBridge, /waitForLogin/);
   assert.match(xingchiBridge, /context\.deadline - 10000/);
   const background = await readFile(new URL("../background.js", import.meta.url), "utf8");
@@ -135,7 +135,6 @@ test("FreeGG legacy page refresh keeps its isolated DOM bridge separate from exp
   const bridge = await readFile(new URL("../freegg-bridge.js", import.meta.url), "utf8");
   const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
   const script = manifest.content_scripts.find(entry => entry.js.includes("freegg-bridge.js"));
-  assert.equal(manifest.version, "1.16.2");
   assert.equal(pkg.version, manifest.version);
   assert.deepEqual(script.matches, [`${FREEGG_SITE}/*`]);
   assert.equal(script.run_at, "document_start");

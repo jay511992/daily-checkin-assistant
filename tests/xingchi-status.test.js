@@ -116,6 +116,7 @@ async function runBridge(initial, submission) {
   async function sendMessage(message) {
     if (message.type === "XINGCHI_TASK_CONTEXT") return { runId: "test" };
     if (message.type === "XINGCHI_RESULT") { finish(message.result); return; }
+    if (message.path === "/auth/me") return { ok: true, body: { id: 18, balance: 12.5 } };
     methods.push(message.method);
     return message.method === "GET" ? { ok: true, body: { enabled: true, ...initial } } : submission;
   }

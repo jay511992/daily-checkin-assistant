@@ -15,7 +15,7 @@ const accountSiteNames = { apikey: "apikey.casa", chatflows: "ChatflowsAI", xing
 const accountStatusLabels = {
   rewarded: "签到成功", already_checked_in: "今日已签到", needs_login: "需要重新登录",
   needs_attention: "需要人工处理", unavailable: "站点暂不可签到", error: "结果未确认", interrupted: "上次签到未确认",
-  cancelled: "本次已停止", balance_refreshed: "余额已刷新"
+  cancelled: "本次已停止", balance_refreshed: "余额已刷新", logged_in: "登录已更新，等待签到"
 };
 const labels = {
   rewarded: "积分已到账", logged_in: "已完成登录", unconfirmed: "领取结果待确认",
@@ -82,10 +82,10 @@ function dollarBalance(value) {
   return `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 6 })}`;
 }
 
-function accountBalanceText(state, now) {
+function accountBalanceText(state, now, site) {
   const balance = state?.balance;
   const error = state?.balanceErrorAt;
-  const problem = state?.balanceError === "needs_login" ? "登录授权失效，请重新添加账号"
+  const problem = state?.balanceError === "needs_login" ? site === "freegg" ? "登录授权失效，请重新添加账号" : "登录授权失效，请更新登录"
     : state?.balanceError === "needs_attention" ? "权限或验证需处理" : "刷新失败";
   if (typeof balance?.value !== "number") return error ? `余额未读取 · ${problem}` : "余额尚未读取";
   const today = clock(balance.at, BEIJING_TIME_ZONE).day === clock(now, BEIJING_TIME_ZONE).day;
@@ -123,10 +123,23 @@ function renderAccounts(now = Date.now()) {
       if (balanceSites.includes(site)) {
         const balance = document.createElement("span");
         balance.className = "account-row-balance";
-        balance.textContent = accountBalanceText(snapshot.accountStates[account.id], now);
+        balance.textContent = accountBalanceText(snapshot.accountStates[account.id], now, site);
         row.append(balance);
       }
       row.append(status, remove);
+      if (site !== "freegg") {
+        const update = document.createElement("button");
+        update.className = "account-row-login";
+        update.type = "button";
+        update.textContent = "更新登录";
+        update.title = "先在网站登录这条记录对应的账号，再点击更新登录";
+        update.disabled = currentRun;
+        update.addEventListener("click", () => act(update, async () => {
+          await request({ type: "UPDATE_ACCOUNT_LOGIN", accountId: account.id });
+          $("feedback").textContent = `${accountSiteNames[site]} · ${account.name} 登录已更新，可继续签到`;
+        }));
+        row.append(update);
+      }
       list.append(row);
     }
   }

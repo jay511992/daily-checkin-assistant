@@ -5,6 +5,265 @@ import { clock } from "../core.js";
 
 const siteUrl = "https://sub.omniai.cc/checkin/";
 const validToken = "local-test-token-1234567890";
+const refreshToken = "test-refresh-token-1234567890";
+const renewedToken = "renewed-access-token-1234567890";
+const renewedRefreshToken = "rotated-refresh-token-1234567890";
+
+for (const site of ["apikey", "chatflows", "xingchi", "omniai"]) {
+  test(`${site} renews an expired account session and persists the rotated credential`, async context => {
+    context.mock.method(Date, "now", () => Date.parse("2026-12-06T05:00:00Z"));
+    const worker = await createProtocolAccountWorker(context, {
+      accounts: [{ id: "a", site, name: "A", token: validToken, refreshToken, externalId: "17" }],
+      state: completedLegacySites(),
+      tabs: [],
+      fetch: request => {
+        if (request.url.endsWith("/api/v1/auth/refresh")) {
+          assert.equal(request.method, "POST");
+          assert.equal(request.credentials, "omit");
+          assert.equal(request.authorization, undefined);
+          assert.deepEqual(JSON.parse(request.body), { refresh_token: refreshToken });
+          return Response.json({ code: 0, data: {
+            access_token: renewedToken, refresh_token: renewedRefreshToken, expires_in: 3600, token_type: "Bearer"
+          } });
+        }
+        if (request.authorization === `Bearer ${validToken}`) return new Response(null, { status: 401 });
+        assert.equal(request.authorization, `Bearer ${renewedToken}`);
+        return Response.json({ code: 0, data: request.url.endsWith("/auth/me") ? { id: 17, balance: 12 }
+          : site === "apikey" ? { enabled: true, checked_in: true, reward: 2 }
+            : site === "xingchi" ? { enabled: true, claimed_today: true }
+              : { enabled: true, can_checkin: false, checked_in: true, balance: 12 } });
+      }
+    });
+    assert.equal((await worker.send({ type: "RUN_NOW" })).started, true);
+    await waitFor(() => worker.stored.state.run === null && worker.stored.state.sequence === null);
+    assert.equal(worker.stored.accountStates.a.lastResult.status, "already_checked_in");
+    assert.equal(worker.stored.accounts[0].token, renewedToken);
+    assert.equal(worker.stored.accounts[0].refreshToken, renewedRefreshToken);
+    assert.ok(worker.stored.accounts[0].expiresAt > Date.now());
+    assert.equal(worker.requests.filter(request => request.method === "POST").length, 1);
+    assert.equal(worker.created.length, 0);
+    const snapshot = JSON.stringify(await worker.snapshot());
+    assert.equal(snapshot.includes(renewedToken), false);
+    assert.equal(snapshot.includes(renewedRefreshToken), false);
+    assert.equal(JSON.stringify(worker.stored.logs).includes(renewedRefreshToken), false);
+  });
+}
+
+test("balance refresh renews a session without changing check-in records", async context => {
+  const worker = await createProtocolAccountWorker(context, {
+    accounts: [{ id: "a", site: "apikey", name: "A", token: validToken, refreshToken, externalId: "17" }],
+    accountStates: { a: { lastSuccessDay: "2000-01-01" } }, tabs: [],
+    fetch: request => request.url.endsWith("/auth/refresh")
+      ? Response.json({ code: 0, data: { access_token: renewedToken, refresh_token: renewedRefreshToken, expires_in: 3600 } })
+      : request.authorization === `Bearer ${validToken}` ? new Response(null, { status: 401 })
+        : Response.json({ id: 17, balance: 12.5 })
+  });
+  assert.equal((await worker.send({ type: "REFRESH_ACCOUNT_BALANCES", site: "apikey" })).ok, true);
+  assert.equal(worker.stored.accountStates.a.balance.value, 12.5);
+  assert.equal(worker.stored.accountStates.a.lastSuccessDay, "2000-01-01");
+  assert.equal(worker.stored.accounts[0].refreshToken, renewedRefreshToken);
+  assert.equal(worker.requests.filter(request => request.method === "POST").length, 1);
+});
+
+test("updating a saved login keeps its name, identity and previous check-in records", async context => {
+  const worker = await createProtocolAccountWorker(context, {
+    accounts: [{ id: "a", site: "apikey", name: "A", token: validToken, externalId: "17", createdAt: 1 }],
+    accountStates: { a: { lastSuccessDay: "2000-01-01", blockedDay: "2000-01-02", balance: { value: 5, at: 1 } } },
+    tabs: [{ id: 8, url: "https://apikey.casa/redeem", active: true, status: "complete" }],
+    capturedSession: { token: renewedToken, refreshToken, expiresAt: 1900000000000 },
+    fetch: () => Response.json({ id: 17, username: "alpha", balance: 12.5 })
+  });
+  assert.deepEqual(await worker.send({ type: "UPDATE_ACCOUNT_LOGIN", accountId: "a" }), { ok: true });
+  assert.equal(worker.stored.accounts.length, 1);
+  assert.equal(worker.stored.accounts[0].id, "a");
+  assert.equal(worker.stored.accounts[0].createdAt, 1);
+  assert.equal(worker.stored.accounts[0].name, "A");
+  assert.equal(worker.stored.accounts[0].token, renewedToken);
+  assert.equal(worker.stored.accounts[0].refreshToken, refreshToken);
+  assert.equal(worker.stored.accountStates.a.lastSuccessDay, "2000-01-01");
+  assert.equal(worker.stored.accountStates.a.balance.value, 12.5);
+  assert.equal(worker.stored.accountStates.a.blockedDay, null);
+});
+
+test("updating a login rejects a different website account", async context => {
+  const worker = await createProtocolAccountWorker(context, {
+    accounts: [{ id: "a", site: "apikey", name: "A", token: validToken, externalId: "17" }],
+    tabs: [{ id: 8, url: "https://apikey.casa/redeem", active: true, status: "complete" }],
+    capturedSession: { token: renewedToken, refreshToken },
+    fetch: () => Response.json({ id: 18, balance: 12.5 })
+  });
+  assert.match((await worker.send({ type: "UPDATE_ACCOUNT_LOGIN", accountId: "a" })).error, /账号.*不一致|账号.*不匹配/);
+  assert.equal(worker.stored.accounts[0].token, validToken);
+});
+
+for (const site of ["chatflows", "omniai"]) {
+  test(`${site} checks a legacy account's original identity before updating its login`, async context => {
+    const worker = await createProtocolAccountWorker(context, {
+      accounts: [{ id: "a", site, name: "A", token: validToken }],
+      accountStates: { a: { lastSuccessDay: "2000-01-01" } },
+      tabs: [{ id: 8, url: site === "chatflows" ? "https://ai.chatflowsai.com/dashboard" : siteUrl, active: true }],
+      capturedSession: { token: renewedToken, refreshToken },
+      fetch: request => Response.json({ id: request.authorization === `Bearer ${validToken}` ? 17 : 18 })
+    });
+    const result = await worker.send({ type: "UPDATE_ACCOUNT_LOGIN", accountId: "a" });
+    assert.match(result.error, /账号.*不一致|账号.*不匹配/);
+    assert.equal(worker.stored.accounts[0].token, validToken);
+    assert.equal(worker.stored.accounts[0].externalId, undefined);
+    assert.equal(worker.stored.accountStates.a.lastSuccessDay, "2000-01-01");
+  });
+}
+
+for (const capturedToken of [validToken, renewedToken]) {
+  test(`a legacy login can gain a verified identity with ${capturedToken === validToken ? "matching" : "renewed"} credentials`, async context => {
+    const worker = await createProtocolAccountWorker(context, {
+      accounts: [{ id: "a", site: "omniai", name: "A", token: validToken }],
+      accountStates: { a: { lastSuccessDay: "2000-01-01" } },
+      tabs: [{ id: 8, url: siteUrl, active: true }],
+      capturedSession: { token: capturedToken, refreshToken },
+      fetch: () => Response.json({ id: 17 })
+    });
+    assert.deepEqual(await worker.send({ type: "UPDATE_ACCOUNT_LOGIN", accountId: "a" }), { ok: true });
+    assert.equal(worker.stored.accounts[0].externalId, "17");
+    assert.equal(worker.stored.accounts[0].token, capturedToken);
+    assert.equal(worker.stored.accounts[0].refreshToken, refreshToken);
+    assert.equal(worker.stored.accounts[0].name, "A");
+    assert.equal(worker.stored.accountStates.a.lastSuccessDay, "2000-01-01");
+  });
+}
+
+test("an expired legacy login without a known identity cannot be rebound to the current website account", async context => {
+  const worker = await createProtocolAccountWorker(context, {
+    accounts: [{ id: "a", site: "omniai", name: "A", token: validToken }],
+    accountStates: { a: { lastSuccessDay: "2000-01-01" } },
+    tabs: [{ id: 8, url: siteUrl, active: true }],
+    capturedSession: { token: renewedToken, refreshToken },
+    fetch: request => request.authorization === `Bearer ${validToken}` ? new Response(null, { status: 401 })
+      : Response.json({ id: 17 })
+  });
+  const result = await worker.send({ type: "UPDATE_ACCOUNT_LOGIN", accountId: "a" });
+  assert.match(result.error, /旧账号.*身份/);
+  assert.equal(worker.stored.accounts[0].token, validToken);
+  assert.equal(worker.stored.accounts[0].refreshToken, undefined);
+  assert.equal(worker.stored.accountStates.a.lastSuccessDay, "2000-01-01");
+});
+
+test("simultaneous balance and check-in requests consume a refresh credential only once", async context => {
+  let release;
+  const worker = await createProtocolAccountWorker(context, {
+    accounts: [{ id: "a", site: "apikey", name: "A", token: validToken, refreshToken, externalId: "17" }],
+    state: completedLegacySites(), tabs: [],
+    fetch: request => {
+      if (request.url.endsWith("/auth/refresh")) return new Promise(resolve => { release = resolve; });
+      if (request.authorization === `Bearer ${validToken}`) return new Response(null, { status: 401 });
+      return Response.json(request.url.endsWith("/auth/me") ? { id: 17, balance: 12.5 }
+        : { enabled: true, checked_in: true, reward: 2 });
+    }
+  });
+  const balance = worker.send({ type: "REFRESH_ACCOUNT_BALANCES", site: "apikey" });
+  await waitFor(() => typeof release === "function");
+  assert.equal((await worker.send({ type: "RUN_NOW" })).started, true);
+  release(Response.json({ code: 0, data: { access_token: renewedToken, refresh_token: renewedRefreshToken, expires_in: 3600 } }));
+  assert.equal((await balance).ok, true);
+  await waitFor(() => worker.stored.state.run === null && worker.stored.state.sequence === null);
+  assert.equal(worker.stored.accountStates.a.lastResult.status, "already_checked_in");
+  assert.equal(worker.requests.filter(request => request.url.endsWith("/auth/refresh")).length, 1);
+});
+
+test("temporary refresh failure stays retryable and does not submit a check-in", async context => {
+  const worker = await createProtocolAccountWorker(context, {
+    accounts: [{ id: "a", site: "apikey", name: "A", token: validToken, refreshToken, externalId: "17" }],
+    state: completedLegacySites(), tabs: [],
+    fetch: request => new Response(null, { status: request.url.endsWith("/auth/refresh") ? 503 : 401 })
+  });
+  assert.equal((await worker.send({ type: "RUN_NOW" })).started, true);
+  await waitFor(() => worker.stored.state.run === null && worker.stored.state.sequence === null);
+  assert.equal(worker.stored.accountStates.a.lastResult.status, "error");
+  assert.equal(worker.stored.accountStates.a.blockedDay, null);
+  assert.equal(worker.stored.accounts[0].refreshToken, refreshToken);
+  assert.equal(worker.requests.some(request => request.url.endsWith("/redeem/checkin")), false);
+});
+
+test("cancellation during token renewal saves rotation and prevents further check-in requests", async context => {
+  let release;
+  const worker = await createProtocolAccountWorker(context, {
+    accounts: [{ id: "a", site: "apikey", name: "A", token: validToken, refreshToken, externalId: "17" }],
+    state: completedLegacySites(), tabs: [],
+    fetch: request => request.url.endsWith("/auth/refresh") ? new Promise((resolve, reject) => {
+      release = resolve;
+      request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true });
+    })
+      : new Response(null, { status: 401 })
+  });
+  assert.equal((await worker.send({ type: "RUN_NOW" })).started, true);
+  await waitFor(() => typeof release === "function");
+  await worker.send({ type: "CANCEL" });
+  release(Response.json({ code: 0, data: { access_token: renewedToken, refresh_token: renewedRefreshToken, expires_in: 3600 } }));
+  await waitFor(() => worker.stored.accounts[0].refreshToken === renewedRefreshToken);
+  assert.equal(worker.stored.accountStates.a.lastResult.status, "cancelled");
+  assert.deepEqual(worker.requests.map(request => request.method), ["GET", "POST"]);
+});
+
+test("a website's rotated session is saved before its tab closes", async context => {
+  const worker = await createProtocolAccountWorker(context, {
+    accounts: [{ id: "a", site: "apikey", name: "A", token: validToken, refreshToken, externalId: "17", expiresAt: 1800000000000 }],
+    accountStates: { a: { lastSuccessDay: "2000-01-01", blockedDay: "2000-01-02", automaticAttempts: 2, lastResult: { status: "needs_login" } } },
+    fetch: () => Response.json({ id: 17, balance: 12.5 })
+  });
+  const sender = { id: "test", frameId: 0, url: "https://apikey.casa/redeem", tab: { id: 8, url: "https://apikey.casa/redeem" } };
+  await worker.send({ type: "SYNC_PROTOCOL_ACCOUNT_SESSION", site: "apikey", externalId: "17",
+    token: renewedToken, refreshToken: renewedRefreshToken, expiresAt: 1900000000000 }, sender);
+  assert.equal(worker.stored.accounts[0].token, renewedToken);
+  assert.equal(worker.stored.accounts[0].refreshToken, renewedRefreshToken);
+  assert.equal(worker.stored.accountStates.a.lastSuccessDay, "2000-01-01");
+  assert.equal(worker.stored.accountStates.a.blockedDay, null);
+  assert.equal(worker.stored.accountStates.a.automaticAttempts, 2);
+  assert.ok(worker.requests.every(request => request.method === "GET" && request.credentials === "omit"));
+});
+
+for (const expiryIncrease of [1000, 0]) {
+  test(`a queued website rotation is retained with ${expiryIncrease ? "a later" : "the same"} expiry`, async context => {
+    let release;
+    const observedAt = Date.now() - 1000;
+    const worker = await createProtocolAccountWorker(context, {
+      accounts: [{ id: "a", site: "apikey", name: "A", token: validToken, refreshToken,
+        externalId: "17", expiresAt: 1800000000000 }],
+      fetch: (_request, index) => index === 0 ? new Promise(resolve => { release = resolve; })
+        : Response.json({ id: 17, balance: 12.5 })
+    });
+    const sender = { id: "test", frameId: 0, url: "https://apikey.casa/redeem", tab: { id: 8, url: "https://apikey.casa/redeem" } };
+    const message = { type: "SYNC_PROTOCOL_ACCOUNT_SESSION", site: "apikey", externalId: "17",
+      token: renewedToken, refreshToken: renewedRefreshToken, expiresAt: 1900000000000, observedAt };
+    const first = worker.send(message, sender);
+    await waitFor(() => typeof release === "function");
+    const latestToken = expiryIncrease ? "website-next-access-" + "c".repeat(20) : renewedToken;
+    const latestRefreshToken = "website-next-refresh-" + "c".repeat(20);
+    const next = worker.send({ ...message, token: latestToken, refreshToken: latestRefreshToken,
+      expiresAt: 1900000000000 + expiryIncrease, observedAt: observedAt + 1 }, sender);
+    release(Response.json({ id: 17, balance: 12.5 }));
+    await Promise.all([first, next]);
+    assert.equal(worker.stored.accounts[0].token, latestToken);
+    assert.equal(worker.stored.accounts[0].refreshToken, latestRefreshToken);
+    assert.equal(worker.stored.accounts[0].expiresAt, 1900000000000 + expiryIncrease);
+  });
+}
+
+test("website sync rejects another identity, old credentials and messages from another origin or iframe", async context => {
+  const worker = await createProtocolAccountWorker(context, {
+    accounts: [{ id: "a", site: "apikey", name: "A", token: validToken, refreshToken, externalId: "17", expiresAt: 1800000000000 }],
+    fetch: () => Response.json({ id: 18, balance: 12.5 })
+  });
+  const sender = { id: "test", frameId: 0, url: "https://apikey.casa/redeem", tab: { id: 8, url: "https://apikey.casa/redeem" } };
+  const message = { type: "SYNC_PROTOCOL_ACCOUNT_SESSION", site: "apikey", externalId: "17",
+    token: renewedToken, refreshToken: renewedRefreshToken, expiresAt: 1900000000000 };
+  await worker.send(message, { ...sender, frameId: 1 });
+  await worker.send(message, { ...sender, url: "https://attacker.example/", tab: { id: 8, url: "https://attacker.example/" } });
+  await worker.send({ ...message, expiresAt: 1700000000000 }, sender);
+  assert.equal(worker.requests.length, 0);
+  await worker.send(message, sender);
+  assert.equal(worker.stored.accounts[0].token, validToken);
+  assert.equal(worker.stored.accounts[0].refreshToken, refreshToken);
+  assert.equal(worker.requests.length, 1);
+});
 
 test("FreeGG authorizes the current logged-in tab and stores the initial balance separately", async context => {
   const worker = await createProtocolAccountWorker(context, {
@@ -166,7 +425,7 @@ async function waitFor(predicate) {
 
 test("adding an account requires the active matching site tab, captures and validates before local save", async context => {
   const worker = await createProtocolAccountWorker(context, {
-    capturedToken: validToken, state: completedLegacySites(), tabs: [
+    capturedSession: { token: validToken, refreshToken, expiresAt: 1900000000000 }, state: completedLegacySites(), tabs: [
       { id: 8, url: "https://sub.omniai.cc/login", active: true, status: "complete" }
     ]
   });
@@ -179,6 +438,9 @@ test("adding an account requires the active matching site tab, captures and vali
   assert.equal(worker.requests[0].credentials, "omit");
   assert.deepEqual(worker.stored.accounts.map(({ site, name }) => ({ site, name })), [{ site: "omniai", name: "Omni A" }]);
   assert.equal(worker.stored.accounts[0].token, validToken);
+  assert.equal(worker.stored.accounts[0].refreshToken, refreshToken);
+  assert.equal(worker.stored.accounts[0].externalId, "17");
+  assert.equal((await worker.snapshot()).accounts[0].canRefresh, true);
 });
 
 test("account capture rejects wrong origin, missing token and duplicate token without saving", async context => {

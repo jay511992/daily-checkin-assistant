@@ -10,7 +10,9 @@ const bridges = [
   { site: "omniai", file: "omniai-bridge.js", origin: "https://sub.omniai.cc" }
 ];
 
-async function loadBridge({ site, file, origin }, { url = `${origin}/account`, topFrame = true, token = "captured-session-token-123456789" } = {}) {
+async function loadBridge({ site, file, origin }, {
+  url = `${origin}/account`, topFrame = true, token = "captured-session-token-123456789", refreshToken = null, expiresAt = null
+} = {}) {
   const source = await readFile(new URL(`../${file}`, import.meta.url), "utf8");
   const window = {};
   window.top = topFrame ? window : {};
@@ -18,7 +20,9 @@ async function loadBridge({ site, file, origin }, { url = `${origin}/account`, t
   runInNewContext(source, {
     window,
     location: new URL(url),
-    localStorage: { getItem(key) { return key === "auth_token" ? token : null; } },
+    localStorage: { getItem(key) {
+      return key === "auth_token" ? token : key === "refresh_token" ? refreshToken : key === "token_expires_at" ? expiresAt : null;
+    } },
     chrome: { runtime: {
       onMessage: { addListener(listener) { listeners.push(listener); } },
       async sendMessage() { return {}; }
@@ -61,6 +65,19 @@ for (const bridge of bridges) {
     assert.equal(await (await loadBridge(bridge, { token: "x".repeat(19) })).request(request), undefined);
     assert.equal(await (await loadBridge(bridge, { token: "x".repeat(8193) })).request(request), undefined);
     assert.equal(await (await loadBridge(bridge, { token: null })).request(request), undefined);
+  });
+
+  test(`${bridge.site} captures the refresh credential and expiry with the access token`, async () => {
+    const page = await loadBridge(bridge, {
+      refreshToken: "test-refresh-token-1234567890", expiresAt: "1900000000000"
+    });
+    const session = await page.request({ type: "CAPTURE_PROTOCOL_ACCOUNT_TOKEN", site: bridge.site });
+    assert.equal(session.refreshToken, "test-refresh-token-1234567890");
+    assert.equal(session.expiresAt, 1900000000000);
+    const invalid = await loadBridge(bridge, { refreshToken: "x".repeat(8193), expiresAt: "invalid" });
+    const captured = await invalid.request({ type: "CAPTURE_PROTOCOL_ACCOUNT_TOKEN", site: bridge.site });
+    assert.equal(captured.refreshToken, undefined);
+    assert.equal(captured.expiresAt, undefined);
   });
 }
 
