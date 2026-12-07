@@ -2,7 +2,7 @@
 export async function refreshProtocolSession(session, { fetchImpl = fetch, signal } = {}) {
   const origins = {
     apikey: "https://apikey.casa", chatflows: "https://ai.chatflowsai.com",
-    xingchi: "https://xingchiapi.com", omniai: "https://sub.omniai.cc"
+    xingchi: "https://xingchiapi.com", omniai: "https://sub.omniai.cc", qingxiang: "https://gogo.aiqingxiang.xyz"
   };
   const origin = origins[session.site];
   if (!origin) return { status: "needs_login" };

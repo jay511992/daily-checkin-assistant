@@ -65,7 +65,7 @@ test("OmniAI links to check-in and has labeled time and switch controls", () => 
 
 test("OmniAI settings load, validate, preserve unsaved edits and round-trip", async context => {
   const snapshot = { settings: validateSettings({ enabled: false, apikeyEnabled: false,
-    chatflowsEnabled: false, xingchiEnabled: false, freeggEnabled: false }), state: {}, logs: [],
+    chatflowsEnabled: false, xingchiEnabled: false, freeggEnabled: false, qingxiangEnabled: false }), state: {}, logs: [],
     nextAt: Date.parse("2026-12-01T00:05:00Z") };
   const { element, requests, renderState } = await loadPopup(context, snapshot);
   assert.equal(element("omniaiEnabled").checked, true);
@@ -121,4 +121,33 @@ test("OmniAI marks past rewards and never reuses yesterday's amount for today's 
 test("OmniAI replaces loading message when backend is unavailable", async context => {
   const { element } = await loadPopup(context, { error: "后台不可用" });
   assert.match(element("omniai-status-message").textContent, /无法读取 OmniAI 状态/);
+});
+
+test("Qingxiang schedule loads and saves alongside other site controls", async context => {
+  const snapshot = { settings: validateSettings({}), state: {}, logs: [] };
+  const { element, requests } = await loadPopup(context, snapshot);
+  assert.equal(element("qingxiangEnabled").checked, true);
+  assert.equal(element("qingxiangTime").value, "08:05");
+  element("qingxiangTime").value = "10:35";
+  element("qingxiangEnabled").checked = false;
+  element("qingxiangTime").input();
+  await element("save").click();
+  assert.equal(snapshot.settings.qingxiangTime, "10:35");
+  assert.equal(snapshot.settings.qingxiangEnabled, false);
+  assert.ok(requests.some(message => message.type === "SAVE_SETTINGS"));
+});
+
+test("Qingxiang confirmation rolls over at Beijing midnight without reusing the previous reward", async context => {
+  const now = Date.parse("2026-12-06T15:59:59Z");
+  const { element, renderState, advanceToMidnight } = await loadPopup(context, {
+    settings: validateSettings({ timeZone: "UTC" }), state: {}, logs: []
+  }, now);
+  await renderState({ qingxiangLastResult: { status: "rewarded", amount: 0.25, balance: 12.75, at: now } });
+  assert.match(element("qingxiang-status-message").textContent, /今日已签到/);
+  assert.match(element("qingxiang-last-checkin").textContent, /今日领取 \$0\.25/);
+  advanceToMidnight();
+  assert.match(element("qingxiang-status-message").textContent, /上次已签到/);
+  assert.match(element("qingxiang-last-checkin").textContent, /上次确认奖励 \$0\.25/);
+  await renderState({ qingxiangLastResult: { status: "already_checked_in", amount: null, at: now + 1000 } });
+  assert.doesNotMatch(element("qingxiang-last-checkin").textContent, /\$0\.25/);
 });

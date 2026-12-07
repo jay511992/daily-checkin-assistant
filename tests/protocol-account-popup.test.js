@@ -60,7 +60,7 @@ async function loadPopup(context, snapshot) {
   } };
 }
 
-const sites = ["apikey", "chatflows", "xingchi", "freegg", "omniai"];
+const sites = ["apikey", "chatflows", "xingchi", "freegg", "omniai", "qingxiang"];
 
 test("all account managers add the current login without manual credential fields", () => {
   for (const site of sites) {
@@ -77,6 +77,23 @@ test("FreeGG add action sends only the current account name", async context => {
   element("freegg-account-name").value = " FreeGG A ";
   await element("freegg-add-account").click();
   assert.deepEqual(requests.find(message => message.type === "ADD_ACCOUNT"), { type: "ADD_ACCOUNT", site: "freegg", name: "FreeGG A" });
+});
+
+test("Qingxiang account actions use the current login and show dollars separately from check-in", async context => {
+  const { element, requests, renderAccounts } = await loadPopup(context, {
+    settings: {}, state: {}, logs: [], accounts: [], accountStates: {}
+  });
+  element("qingxiang-account-name").value = " 轻享 A ";
+  await element("qingxiang-add-account").click();
+  assert.deepEqual(requests.find(message => message.type === "ADD_ACCOUNT"), { type: "ADD_ACCOUNT", site: "qingxiang", name: "轻享 A" });
+  await renderAccounts([{ id: "qing-a", site: "qingxiang", name: "轻享 A" }], {
+    "qing-a": { balance: { value: 12.75, at: Date.now() }, lastResult: { status: "rewarded", amount: 0.25, at: Date.now() } }
+  });
+  const row = element("qingxiang-accounts").children[0];
+  assert.match(row.children.find(child => child.className === "account-row-balance").textContent, /余额 \$12\.75/);
+  assert.match(row.children.find(child => child.className === "account-row-result").textContent, /奖励 \$0\.25/);
+  await element("qingxiang-refresh-balances").click();
+  assert.ok(requests.some(message => message.type === "REFRESH_ACCOUNT_BALANCES" && message.site === "qingxiang"));
 });
 
 test("account balance remains visible separately from a failed check-in", async context => {

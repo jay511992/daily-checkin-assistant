@@ -7,11 +7,11 @@ let dirty = false;
 let dailyStatusTimer;
 const BEIJING_TIME_ZONE = "Asia/Shanghai";
 const taskNames = {
-  agentrouter: "Agent Router", apikey: "apikey.casa", chatflows: "ChatflowsAI", xingchi: "星驰 API", freegg: "FreeGG", omniai: "OmniAI"
+  agentrouter: "Agent Router", apikey: "apikey.casa", chatflows: "ChatflowsAI", xingchi: "星驰 API", freegg: "FreeGG", omniai: "OmniAI", qingxiang: "轻享站"
 };
-const accountSites = ["apikey", "chatflows", "xingchi", "freegg", "omniai"];
-const balanceSites = ["apikey", "xingchi", "freegg"];
-const accountSiteNames = { apikey: "apikey.casa", chatflows: "ChatflowsAI", xingchi: "星驰 API", freegg: "FreeGG", omniai: "OmniAI" };
+const accountSites = ["apikey", "chatflows", "xingchi", "freegg", "omniai", "qingxiang"];
+const balanceSites = ["apikey", "xingchi", "freegg", "qingxiang"];
+const accountSiteNames = { apikey: "apikey.casa", chatflows: "ChatflowsAI", xingchi: "星驰 API", freegg: "FreeGG", omniai: "OmniAI", qingxiang: "轻享站" };
 const accountStatusLabels = {
   rewarded: "签到成功", already_checked_in: "今日已签到", needs_login: "需要重新登录",
   needs_attention: "需要人工处理", unavailable: "站点暂不可签到", error: "结果未确认", interrupted: "上次签到未确认",
@@ -32,6 +32,8 @@ const freeggLabels = { needs_login: "请在任务页面手动登录 FreeGG。", 
 const omniaiLabels = { needs_login: "请在 OmniAI 任务页面手动登录。", needs_attention: "请打开 OmniAI 任务页面，检查登录或验证。",
   unavailable: "OmniAI 站点已暂停签到，其他站点会继续执行。", error: "OmniAI 签到结果未确认，请打开任务页面查看。",
   cancelled: "OmniAI 任务已停止。" };
+const qingxiangLabels = { needs_login: "请在轻享站任务页面手动登录。", needs_attention: "请打开轻享站任务页面，检查登录或验证。",
+  unavailable: "轻享站已暂停签到。", error: "轻享站签到结果未确认，请打开任务页面查看。", cancelled: "轻享站任务已停止。" };
 
 async function request(message) {
   const response = await chrome.runtime.sendMessage(message);
@@ -63,7 +65,7 @@ function accountResultText(account, state, now = Date.now()) {
   } else if (result.status === "rewarded" && typeof result.amount === "number") {
     const amount = account.site === "xingchi" && Number.isInteger(result.amount)
       ? String(result.amount) : result.amount.toFixed(2);
-    const reward = account.site === "apikey" || account.site === "omniai"
+    const reward = account.site === "apikey" || account.site === "omniai" || account.site === "qingxiang"
       ? `$${amount}` : `+${amount} 额度`;
     parts.push(`奖励 ${reward}`);
   }
@@ -215,36 +217,42 @@ function omniaiRunMessage(run) {
     : "正在检查 OmniAI 今日签到状态，如未登录请在任务页面登录。";
 }
 
-function renderOmniai(now) {
+function qingxiangRunMessage(run) {
+  if (run.stage === "protocol") return "正在检查多账号签到状态…";
+  return run.attentionShown ? "请打开轻享站任务页面，检查登录或验证。"
+    : "正在检查轻享站今日签到状态，如未登录请在任务页面登录。";
+}
+
+function renderCheckinSite(site, siteName, runMessage, statusLabels, now) {
   const { state } = snapshot;
-  const accounts = snapshot.accounts.filter(account => account.site === "omniai");
-  const protocolRun = state.run?.stage === "protocol" && state.run.task === "omniai";
-  const result = state.omniaiLastResult;
+  const accounts = snapshot.accounts.filter(account => account.site === site);
+  const protocolRun = state.run?.stage === "protocol" && state.run.task === site;
+  const result = state[`${site}LastResult`];
   const confirmed = result?.status === "rewarded" || result?.status === "already_checked_in";
-  const confirmedAt = confirmed ? result.at ?? state.omniaiLastSuccessAt : null;
-  const confirmedDay = confirmedAt ? clock(confirmedAt, BEIJING_TIME_ZONE).day : state.omniaiLastSuccessDay;
+  const confirmedAt = confirmed ? result.at ?? state[`${site}LastSuccessAt`] : null;
+  const confirmedDay = confirmedAt ? clock(confirmedAt, BEIJING_TIME_ZONE).day : state[`${site}LastSuccessDay`];
   const confirmedToday = confirmedDay === clock(now, BEIJING_TIME_ZONE).day;
-  let message = "暂无签到记录。首次执行时请在 OmniAI 页面登录。";
+  let message = `暂无签到记录。首次执行时请在 ${siteName} 页面登录。`;
   let color = "#b77714";
   if (protocolRun) {
     const account = accounts.find(item => item.id === state.run.accountId);
-    message = account ? `正在签到 ${account.name}…` : omniaiRunMessage(state.run);
+    message = account ? `正在签到 ${account.name}…` : runMessage(state.run);
     color = "#3566df";
-  } else if (state.run?.task === "omniai") {
-    message = omniaiRunMessage(state.run);
+  } else if (state.run?.task === site) {
+    message = runMessage(state.run);
     if (!state.run.attentionShown) color = "#3566df";
   } else if (accounts.length > 0) {
     message = `已配置 ${accounts.length} 个账号 · 结果见账号记录`;
     color = "#8792a7";
   } else if (confirmed && accounts.length === 0) {
-    message = confirmedToday ? "OmniAI 今日已签到" : "OmniAI 上次已签到";
+    message = `${siteName} ${confirmedToday ? "今日已签到" : "上次已签到"}`;
     color = confirmedToday ? "#16836a" : "#9aa6bd";
   } else if (result) {
-    message = omniaiLabels[result.status] || result.message || "OmniAI 签到结果未确认。";
+    message = statusLabels[result.status] || result.message || `${siteName} 签到结果未确认。`;
   }
-  $("omniai-status-message").textContent = message;
-  $("omniai-status-dot").style.background = color;
-  const record = $("omniai-last-checkin");
+  $(`${site}-status-message`).textContent = message;
+  $(`${site}-status-dot`).style.background = color;
+  const record = $(`${site}-last-checkin`);
   record.hidden = accounts.length > 0 || !confirmed;
   const amount = result?.amount;
   const balance = result?.balance;
@@ -259,7 +267,8 @@ function renderDailyStatuses() {
   const now = Date.now();
   renderXingchi(now);
   renderFreegg(now);
-  renderOmniai(now);
+  renderCheckinSite("omniai", "OmniAI", omniaiRunMessage, omniaiLabels, now);
+  renderCheckinSite("qingxiang", "轻享站", qingxiangRunMessage, qingxiangLabels, now);
   renderAccounts(now);
   clearTimeout(dailyStatusTimer);
   const midnight = nextScheduledAt({ time: "00:00", timeZone: BEIJING_TIME_ZONE }, now);
@@ -286,6 +295,7 @@ async function render() {
     : state.run?.task === "xingchi" ? "正在检查星驰 API 今日签到状态…"
     : state.run?.task === "freegg" ? freeggRunMessage(state.run)
     : state.run?.task === "omniai" ? omniaiRunMessage(state.run)
+    : state.run?.task === "qingxiang" ? qingxiangRunMessage(state.run)
     : state.sequence?.current === "agentrouter" && state.sequence.tasks.length
       ? "先处理 Agent Router，完成后会继续其他网站。当天已成功的站点会跳过。" : running
     ? (state.run.attentionShown ? "打开任务页面，检查 GitHub 登录、授权或网络。完成后会自动记录结果。" : "正在任务标签页完成 GitHub 登录，请稍候。")
@@ -362,9 +372,11 @@ async function render() {
     $("freeggTime").value = settings.freeggTime;
     $("omniaiEnabled").checked = settings.omniaiEnabled;
     $("omniaiTime").value = settings.omniaiTime;
+    $("qingxiangEnabled").checked = settings.qingxiangEnabled;
+    $("qingxiangTime").value = settings.qingxiangTime;
   }
   const scheduleTimeZone = settings.enabled ? settings.timeZone : BEIJING_TIME_ZONE;
-  $("next-run").textContent = settings.enabled || settings.apikeyEnabled || settings.chatflowsEnabled || settings.xingchiEnabled || settings.freeggEnabled || settings.omniaiEnabled
+  $("next-run").textContent = settings.enabled || settings.apikeyEnabled || settings.chatflowsEnabled || settings.xingchiEnabled || settings.freeggEnabled || settings.omniaiEnabled || settings.qingxiangEnabled
     ? `下次检查 ${dateTime(nextAt, scheduleTimeZone)}（${scheduleTimeZone === "UTC" ? "UTC" : "北京时间"}）`
     : "自动任务已关闭，可随时手动执行。";
   $("logs").replaceChildren();
@@ -414,7 +426,7 @@ async function act(button, work) {
   finally { button.disabled = false; }
 }
 
-for (const id of ["enabled", "time", "time-zone", "auto-close", "notify", "apikey-enabled", "apikey-time", "chatflows-enabled", "chatflows-time", "xingchi-enabled", "xingchi-time", "freeggEnabled", "freeggTime", "omniaiEnabled", "omniaiTime"]) {
+for (const id of ["enabled", "time", "time-zone", "auto-close", "notify", "apikey-enabled", "apikey-time", "chatflows-enabled", "chatflows-time", "xingchi-enabled", "xingchi-time", "freeggEnabled", "freeggTime", "omniaiEnabled", "omniaiTime", "qingxiangEnabled", "qingxiangTime"]) {
   $(id).addEventListener("input", () => { dirty = true; $("feedback").textContent = "设置尚未保存"; });
 }
 $("run").addEventListener("click", () => act($("run"), async () => {
@@ -428,7 +440,7 @@ $("open-task").addEventListener("click", () => act($("open-task"), async () => {
 $("cancel").addEventListener("click", () => act($("cancel"), () => request({ type: "CANCEL" })));
 $("save").addEventListener("click", () => act($("save"), async () => {
   if (!$("time").reportValidity() || !$("apikey-time").reportValidity() || !$("chatflows-time").reportValidity()
-    || !$("xingchi-time").reportValidity() || !$("freeggTime").reportValidity() || !$("omniaiTime").reportValidity()) return;
+    || !$("xingchi-time").reportValidity() || !$("freeggTime").reportValidity() || !$("omniaiTime").reportValidity() || !$("qingxiangTime").reportValidity()) return;
   await request({ type: "SAVE_SETTINGS", settings: {
     enabled: $("enabled").checked, time: $("time").value, timeZone: $("time-zone").value,
     autoClose: $("auto-close").checked, notify: $("notify").checked,
@@ -436,7 +448,8 @@ $("save").addEventListener("click", () => act($("save"), async () => {
     chatflowsEnabled: $("chatflows-enabled").checked, chatflowsTime: $("chatflows-time").value,
     xingchiEnabled: $("xingchi-enabled").checked, xingchiTime: $("xingchi-time").value,
     freeggEnabled: $("freeggEnabled").checked, freeggTime: $("freeggTime").value,
-    omniaiEnabled: $("omniaiEnabled").checked, omniaiTime: $("omniaiTime").value
+    omniaiEnabled: $("omniaiEnabled").checked, omniaiTime: $("omniaiTime").value,
+    qingxiangEnabled: $("qingxiangEnabled").checked, qingxiangTime: $("qingxiangTime").value
   } });
   dirty = false;
   $("feedback").textContent = "设置已保存";
@@ -454,4 +467,5 @@ void render().catch(error => {
   $("status-message").textContent = error.message;
   $("freegg-status-message").textContent = "暂时无法读取 FreeGG 状态。请重新打开弹窗。";
   $("omniai-status-message").textContent = "暂时无法读取 OmniAI 状态。请重新打开弹窗。";
+  $("qingxiang-status-message").textContent = "暂时无法读取轻享站状态。请重新打开弹窗。";
 });

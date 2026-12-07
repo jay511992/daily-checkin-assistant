@@ -7,7 +7,8 @@ const bridges = [
   { site: "apikey", file: "apikey-bridge.js", origin: "https://apikey.casa" },
   { site: "chatflows", file: "chatflows-bridge.js", origin: "https://ai.chatflowsai.com" },
   { site: "xingchi", file: "xingchi-bridge.js", origin: "https://xingchiapi.com" },
-  { site: "omniai", file: "omniai-bridge.js", origin: "https://sub.omniai.cc" }
+  { site: "omniai", file: "omniai-bridge.js", origin: "https://sub.omniai.cc" },
+  { site: "qingxiang", file: "qingxiang-bridge.js", origin: "https://gogo.aiqingxiang.xyz" }
 ];
 
 async function loadBridge({ site, file, origin }, {

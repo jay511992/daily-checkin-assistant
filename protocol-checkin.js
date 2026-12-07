@@ -1,12 +1,13 @@
-export const PROTOCOL_SITES = Object.freeze(["apikey", "chatflows", "xingchi", "freegg", "omniai"]);
-export const BALANCE_SITES = Object.freeze(["apikey", "xingchi", "freegg"]);
+export const PROTOCOL_SITES = Object.freeze(["apikey", "chatflows", "xingchi", "freegg", "omniai", "qingxiang"]);
+export const BALANCE_SITES = Object.freeze(["apikey", "xingchi", "freegg", "qingxiang"]);
 
 const ACCOUNT_API = Object.freeze({
   apikey: { origin: "https://apikey.casa", profile: "/api/v1/auth/me" },
   chatflows: { origin: "https://ai.chatflowsai.com", profile: "/api/checkin/status" },
   xingchi: { origin: "https://api.xingchiapi.com", profile: "/api/v1/user/checkin?timezone=Asia%2FShanghai", balance: "/api/v1/auth/me" },
   freegg: { origin: "https://freegg.app", profile: "/api/user/self" },
-  omniai: { origin: "https://sub.omniai.cc", profile: "/api/checkin/status" }
+  omniai: { origin: "https://sub.omniai.cc", profile: "/api/checkin/status" },
+  qingxiang: { origin: "https://gogo.aiqingxiang.xyz", profile: "/api/v1/check-in/status?timezone=Asia%2FShanghai", balance: "/api/v1/auth/me" }
 });
 
 const boundedNumber = value => {
@@ -32,7 +33,7 @@ async function apiRequest(site, token, path, method = "GET", fetchImpl = fetch, 
     headers,
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(25000)]) : AbortSignal.timeout(25000)
   };
-  if (site === "xingchi") {
+  if (site === "xingchi" || site === "qingxiang") {
     headers["Content-Type"] = "application/json";
     headers["X-User-UI-Request"] = "1";
   }
@@ -173,6 +174,10 @@ export async function runProtocolCheckin(site, token, fetchImpl = fetch, { expec
   assertToken(site, token);
   try {
     if (site === "freegg") return await readProtocolAccountBalance(site, token, fetchImpl, { expectedExternalId, signal });
+    if (site === "qingxiang") {
+      const identity = await accountBalanceDetails(site, token, fetchImpl, signal);
+      if (expectedExternalId && identity.externalId !== expectedExternalId) throw new Error("needs_login");
+    }
     let current;
     if (site === "apikey") {
       const user = apiKeyData(await apiRequest(site, token, "/api/v1/auth/me", "GET", fetchImpl, signal));
@@ -211,6 +216,21 @@ export async function runProtocolCheckin(site, token, fetchImpl = fetch, { expec
     const initialBody = await apiRequest(site, token, statusPath, "GET", fetchImpl, signal);
     if (signal?.aborted) throw new Error("cancelled");
     current = site === "xingchi" ? xingchiData(initialBody) : wrappedData(initialBody);
+    if (site === "qingxiang") {
+      if (typeof current.enabled !== "boolean" || typeof current.checked_in_today !== "boolean") throw new Error("invalid_response");
+      if (current.checked_in_today) {
+        return confirmedResult(site, "already_checked_in", boundedNumber(current.today_reward), boundedNumber(current.balance));
+      }
+      if (!current.enabled) return { status: "unavailable" };
+      if (signal?.aborted) throw new Error("cancelled");
+      const claim = wrappedData(await apiRequest(site, token, "/api/v1/check-in", "POST", fetchImpl, signal));
+      const updated = wrappedData(await apiRequest(site, token, statusPath, "GET", fetchImpl, signal));
+      if (updated.checked_in_today !== true) throw new Error("invalid_response");
+      const status = claim.already_checked_in === true ? "already_checked_in" : "rewarded";
+      const amount = status === "already_checked_in" ? boundedNumber(updated.today_reward)
+        : boundedNumber(claim.reward_amount) ?? boundedNumber(updated.today_reward);
+      return confirmedResult(site, status, amount, boundedNumber(updated.balance));
+    }
     if (site === "chatflows") {
       if (typeof current.can_checkin !== "boolean") throw new Error("invalid_response");
       const balance = boundedNumber(current.balance);
@@ -266,12 +286,14 @@ export async function runProtocolCheckin(site, token, fetchImpl = fetch, { expec
         const confirmed = site === "apikey" ? apiKeyData(body) : site === "xingchi" ? xingchiData(body) : wrappedData(body);
         const checkedIn = site === "apikey" ? confirmed?.checked_in === true || confirmed?.checkedIn === true
           : site === "chatflows" ? confirmed?.can_checkin === false
-            : site === "xingchi" ? confirmed?.claimed_today === true : confirmed?.checked_in === true;
+            : site === "xingchi" ? confirmed?.claimed_today === true
+              : site === "qingxiang" ? confirmed?.checked_in_today === true : confirmed?.checked_in === true;
         if (!checkedIn) throw new Error("invalid_response");
-        const amount = site === "chatflows" ? null : boundedNumber(site === "apikey" ? confirmed.reward : confirmed.amount);
+        const amount = site === "chatflows" ? null : boundedNumber(site === "apikey" ? confirmed.reward
+          : site === "qingxiang" ? confirmed.today_reward : confirmed.amount);
         const balance = site === "apikey" || site === "xingchi" ? null : boundedNumber(confirmed.balance);
         const result = confirmedResult(site, "already_checked_in", amount, balance);
-        return BALANCE_SITES.includes(site)
+        return BALANCE_SITES.includes(site) && site !== "qingxiang"
           ? await withAccountBalance(site, token, result, fetchImpl, { expectedExternalId, signal }) : result;
       } catch (confirmationError) {
         return unauthorizedResult(confirmationError);

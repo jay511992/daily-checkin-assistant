@@ -19,7 +19,7 @@ async function start(worker) {
   return worker.stored.state.run;
 }
 
-test("OmniAI runs last in the ordered queue, opens the first-party check-in and records today's existing claim", async context => {
+test("OmniAI runs after the first five sites, opens the first-party check-in and records today's existing claim", async context => {
   const worker = await createOmniaiWorker(context, { state: completedOthers(), settings: { autoClose: true } });
   const run = await start(worker);
   assert.equal(worker.created[0].url, `${OMNIAI_SITE}/checkin/`);

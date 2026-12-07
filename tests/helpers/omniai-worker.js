@@ -1,4 +1,4 @@
-import { OMNIAI_SITE } from "../../core.js";
+import { clock, OMNIAI_SITE } from "../../core.js";
 
 let index = 0;
 
@@ -8,10 +8,10 @@ export async function createOmniaiWorker(context, options = {}) {
   const stored = {
     settings: {
       enabled: false, apikeyEnabled: false, chatflowsEnabled: false, xingchiEnabled: false,
-      freeggEnabled: false, omniaiEnabled: true, notify: false, autoClose: false,
+      freeggEnabled: false, omniaiEnabled: true, qingxiangEnabled: false, notify: false, autoClose: false,
       ...options.settings
     },
-    state: options.state ?? {},
+    state: { qingxiangLastSuccessDay: clock(Date.now(), "Asia/Shanghai").day, ...options.state },
     logs: []
   };
   const tabs = new Map();

@@ -5,9 +5,9 @@ export async function createFreeggWorker(context, options = {}) {
   const now = Date.now();
   const listeners = {};
   const event = name => ({ addListener(listener) { listeners[name] = listener; } });
-  const defaultState = { omniaiLastSuccessDay: clock(now, "Asia/Shanghai").day };
+  const defaultState = { omniaiLastSuccessDay: clock(now, "Asia/Shanghai").day, qingxiangLastSuccessDay: clock(now, "Asia/Shanghai").day };
   const stored = {
-    settings: { enabled: false, apikeyEnabled: false, chatflowsEnabled: false, xingchiEnabled: false, freeggEnabled: false, omniaiEnabled: false, notify: false, autoClose: false, ...options.settings },
+    settings: { enabled: false, apikeyEnabled: false, chatflowsEnabled: false, xingchiEnabled: false, freeggEnabled: false, omniaiEnabled: false, qingxiangEnabled: false, notify: false, autoClose: false, ...options.settings },
     state: options.state ? { ...defaultState, ...options.state }
       : { ...defaultState, run: { id: "freegg-run", task: "freegg", stage: "freegg", tabId: 5, startedAt: now, timeoutSet: true } }, logs: []
   };

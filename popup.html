@@ -108,6 +108,21 @@
         <div class="meta" id="omniai-last-checkin" hidden></div>
         <div id="omniai-accounts" class="account-list" aria-live="polite"></div>
       </section>
+
+      <section class="site" data-account-site="qingxiang" aria-labelledby="qingxiang-status-label">
+        <div class="site-header">
+          <h2><span id="qingxiang-status-dot" class="status-dot" aria-hidden="true"></span><a id="qingxiang-status-label" href="https://gogo.aiqingxiang.xyz/check-in" target="_blank" rel="noopener noreferrer">轻享站</a></h2>
+          <button id="qingxiang-refresh-balances" class="balance-refresh" type="button" hidden>刷新余额</button>
+          <details class="account-editor" id="qingxiang-add-form">
+            <summary>添加账号</summary>
+            <div class="account-add"><label class="visually-hidden" for="qingxiang-account-name">轻享站账号名称</label><input id="qingxiang-account-name" type="text" maxlength="48" placeholder="账号名称" autocomplete="off"><button id="qingxiang-add-account" type="button">添加账号</button></div>
+            <p class="account-help">先在轻享站登录，并将该页面切到前台。切换登录后可继续添加。</p>
+          </details>
+        </div>
+        <p class="site-message" id="qingxiang-status-message">正在读取轻享站状态…</p>
+        <div class="meta" id="qingxiang-last-checkin" hidden></div>
+        <div id="qingxiang-accounts" class="account-list" aria-live="polite"></div>
+      </section>
     </div>
 
     <p class="next" id="next-run"></p>
@@ -121,6 +136,7 @@
         <div class="schedule-row"><label for="xingchi-enabled">星驰 API</label><input id="xingchi-time" type="time" required aria-label="星驰 API 执行时间（北京时间）"><input id="xingchi-enabled" type="checkbox" role="switch"></div>
         <div class="schedule-row"><label for="freeggEnabled">FreeGG</label><input id="freeggTime" type="time" required aria-label="FreeGG 执行时间（北京时间）"><input id="freeggEnabled" type="checkbox" role="switch"></div>
         <div class="schedule-row"><label for="omniaiEnabled">OmniAI</label><input id="omniaiTime" type="time" required aria-label="OmniAI 执行时间（北京时间）"><input id="omniaiEnabled" type="checkbox" role="switch"></div>
+        <div class="schedule-row"><label for="qingxiangEnabled">轻享站</label><input id="qingxiangTime" type="time" required aria-label="轻享站执行时间（北京时间）"><input id="qingxiangEnabled" type="checkbox" role="switch"></div>
         <label class="zone-row" for="time-zone">Agent Router 时区<select id="time-zone"><option value="Asia/Shanghai">北京时间 UTC+8</option><option value="UTC">UTC</option></select></label>
         <p class="settings-help">其余站点使用北京时间；ChatflowsAI 从 12:00 起。按站点顺序逐个处理已添加账号，FreeGG 多账号任务刷新余额。定时执行需 Edge 保持运行，离线错过后会补执行。</p>
         <label class="check-row"><input id="auto-close" type="checkbox"><span>完成后关闭任务标签页</span></label>

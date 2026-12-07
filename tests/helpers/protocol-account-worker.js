@@ -1,3 +1,5 @@
+import { clock } from "../../core.js";
+
 let index = 0;
 
 export async function createProtocolAccountWorker(context, options = {}) {
@@ -5,8 +7,9 @@ export async function createProtocolAccountWorker(context, options = {}) {
   const event = name => ({ addListener(listener) { listeners[name] = listener; } });
   const stored = {
     settings: { enabled: false, apikeyEnabled: false, chatflowsEnabled: false, xingchiEnabled: false,
-      freeggEnabled: false, omniaiEnabled: false, notify: false, autoClose: false, ...options.settings },
-    state: options.state ?? {}, accounts: options.accounts ?? [], accountStates: options.accountStates ?? {}, logs: []
+      freeggEnabled: false, omniaiEnabled: false, qingxiangEnabled: false, notify: false, autoClose: false, ...options.settings },
+    state: { qingxiangLastSuccessDay: clock(Date.now(), "Asia/Shanghai").day, ...options.state },
+    accounts: options.accounts ?? [], accountStates: options.accountStates ?? {}, logs: []
   };
   const tabs = options.tabs ?? [{ id: 20, url: "https://sub.omniai.cc/checkin/", active: true, status: "complete" }];
   const sentMessages = [], requests = [], created = [], removed = [], injected = [], alarms = new Map();
