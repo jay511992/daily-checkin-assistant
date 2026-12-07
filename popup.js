@@ -1,4 +1,4 @@
-import { clock, nextScheduledAt } from "./core.js";
+import { clock, nextScheduledAt, formatYuan } from "./core.js";
 import { XINGCHI_TIME_ZONE, xingchiDisplay } from "./xingchi-status.js";
 
 const $ = id => document.getElementById(id);
@@ -7,11 +7,11 @@ let dirty = false;
 let dailyStatusTimer;
 const BEIJING_TIME_ZONE = "Asia/Shanghai";
 const taskNames = {
-  agentrouter: "Agent Router", apikey: "apikey.casa", chatflows: "ChatflowsAI", xingchi: "星驰 API", freegg: "FreeGG", omniai: "OmniAI", qingxiang: "轻享站"
+  agentrouter: "Agent Router", apikey: "apikey.casa", chatflows: "ChatflowsAI", xingchi: "星驰 API", freegg: "FreeGG", omniai: "OmniAI", qingxiang: "轻享站", apifuli: "AI福利站"
 };
-const accountSites = ["apikey", "chatflows", "xingchi", "freegg", "omniai", "qingxiang"];
-const balanceSites = ["apikey", "xingchi", "freegg", "qingxiang"];
-const accountSiteNames = { apikey: "apikey.casa", chatflows: "ChatflowsAI", xingchi: "星驰 API", freegg: "FreeGG", omniai: "OmniAI", qingxiang: "轻享站" };
+const accountSites = ["apikey", "chatflows", "xingchi", "freegg", "omniai", "qingxiang", "apifuli"];
+const balanceSites = ["apikey", "xingchi", "freegg", "qingxiang", "apifuli"];
+const accountSiteNames = { apikey: "apikey.casa", chatflows: "ChatflowsAI", xingchi: "星驰 API", freegg: "FreeGG", omniai: "OmniAI", qingxiang: "轻享站", apifuli: "AI福利站" };
 const accountStatusLabels = {
   rewarded: "签到成功", already_checked_in: "今日已签到", needs_login: "需要重新登录",
   needs_attention: "需要人工处理", unavailable: "站点暂不可签到", error: "结果未确认", interrupted: "上次签到未确认",
@@ -34,6 +34,8 @@ const omniaiLabels = { needs_login: "请在 OmniAI 任务页面手动登录。",
   cancelled: "OmniAI 任务已停止。" };
 const qingxiangLabels = { needs_login: "请在轻享站任务页面手动登录。", needs_attention: "请打开轻享站任务页面，检查登录或验证。",
   unavailable: "轻享站已暂停签到。", error: "轻享站签到结果未确认，请打开任务页面查看。", cancelled: "轻享站任务已停止。" };
+const apifuliLabels = { needs_login: "请在 AI福利站任务页面手动登录。", needs_attention: "请打开 AI福利站任务页面，检查登录或验证。",
+  unavailable: "AI福利站已暂停签到。", error: "AI福利站签到结果未确认，请打开任务页面查看。", cancelled: "AI福利站任务已停止。" };
 
 async function request(message) {
   const response = await chrome.runtime.sendMessage(message);
@@ -62,10 +64,11 @@ function accountResultText(account, state, now = Date.now()) {
   const parts = [label];
   if (success && !confirmedToday && typeof result.amount === "number") {
     parts.push("上次奖励已过期");
-  } else if (result.status === "rewarded" && typeof result.amount === "number") {
+  } else if ((result.status === "rewarded" || (account.site === "apifuli" && result.status === "already_checked_in")) && typeof result.amount === "number") {
     const amount = account.site === "xingchi" && Number.isInteger(result.amount)
       ? String(result.amount) : result.amount.toFixed(2);
-    const reward = account.site === "apikey" || account.site === "omniai" || account.site === "qingxiang"
+    const reward = account.site === "apifuli" ? formatYuan(result.amount)
+      : account.site === "apikey" || account.site === "omniai" || account.site === "qingxiang"
       ? `$${amount}` : `+${amount} 额度`;
     parts.push(`奖励 ${reward}`);
   }
@@ -91,7 +94,7 @@ function accountBalanceText(state, now, site) {
     : state?.balanceError === "needs_attention" ? "权限或验证需处理" : "刷新失败";
   if (typeof balance?.value !== "number") return error ? `余额未读取 · ${problem}` : "余额尚未读取";
   const today = clock(balance.at, BEIJING_TIME_ZONE).day === clock(now, BEIJING_TIME_ZONE).day;
-  return `${error || !today ? "上次余额" : "余额"} ${dollarBalance(balance.value)} · ${dateTime(balance.at, BEIJING_TIME_ZONE)}${error ? ` · ${problem}` : ""}`;
+  return `${error || !today ? "上次余额" : "余额"} ${site === "apifuli" ? formatYuan(balance.value) : dollarBalance(balance.value)} · ${dateTime(balance.at, BEIJING_TIME_ZONE)}${error ? ` · ${problem}` : ""}`;
 }
 
 function renderAccounts(now = Date.now()) {
@@ -108,15 +111,33 @@ function renderAccounts(now = Date.now()) {
       row.className = "account-row";
       const name = document.createElement("span");
       name.className = "account-row-name";
-      name.textContent = account.name;
+      name.textContent = account.identityLabel || account.name;
+      name.title = name.textContent;
       const status = document.createElement("span");
       status.className = "account-row-result";
       status.textContent = currentRun ? site === "freegg" ? "正在刷新余额" : "正在签到"
         : accountResultText(account, snapshot.accountStates[account.id], now);
+      if (!currentRun && account.identityError === "needs_login") {
+        status.textContent += site === "freegg" ? " · 登录授权失效，请重新添加账号" : " · 登录已失效，请更新登录";
+      }
+      const run = document.createElement("button");
+      run.className = "account-row-run";
+      run.type = "button";
+      const completed = site !== "freegg" && snapshot.accountStates[account.id]?.lastSuccessDay === clock(now, BEIJING_TIME_ZONE).day;
+      run.textContent = currentRun ? "执行中…" : site === "freegg" ? "刷新余额" : completed ? "已签到" : "签到";
+      run.disabled = completed || Boolean(snapshot.state.run || snapshot.state.sequence);
+      run.setAttribute("aria-label", `${name.textContent} · ${run.textContent}`);
+      run.addEventListener("click", () => act(run, async () => {
+        const result = await request({ type: "RUN_ACCOUNT_NOW", accountId: account.id });
+        $("feedback").textContent = result.message || `${accountSiteNames[site]} · ${name.textContent} ${site === "freegg" ? "开始刷新余额" : "开始签到"}`;
+      }));
+      const actions = document.createElement("div");
+      actions.className = "account-row-actions";
       const remove = document.createElement("button");
       remove.className = "account-row-remove";
       remove.type = "button";
       remove.textContent = "移除";
+      remove.disabled = currentRun;
       remove.addEventListener("click", () => act(remove, async () => {
         const result = await request({ type: "REMOVE_ACCOUNT", accountId: account.id });
         $("feedback").textContent = result.message || `${accountSiteNames[site]}账号已移除`;
@@ -128,7 +149,13 @@ function renderAccounts(now = Date.now()) {
         balance.textContent = accountBalanceText(snapshot.accountStates[account.id], now, site);
         row.append(balance);
       }
-      row.append(status, remove);
+      row.append(status);
+      if (account.identityLabel && account.name !== account.identityLabel && account.name !== "当前账号" && account.nameSource !== "website") {
+        const note = document.createElement("span");
+        note.className = "account-row-note";
+        note.textContent = `备注：${account.name}`;
+        row.append(note);
+      }
       if (site !== "freegg") {
         const update = document.createElement("button");
         update.className = "account-row-login";
@@ -140,8 +167,10 @@ function renderAccounts(now = Date.now()) {
           await request({ type: "UPDATE_ACCOUNT_LOGIN", accountId: account.id });
           $("feedback").textContent = `${accountSiteNames[site]} · ${account.name} 登录已更新，可继续签到`;
         }));
-        row.append(update);
+        actions.append(update);
       }
+      actions.append(remove);
+      row.append(run, actions);
       list.append(row);
     }
   }
@@ -223,6 +252,12 @@ function qingxiangRunMessage(run) {
     : "正在检查轻享站今日签到状态，如未登录请在任务页面登录。";
 }
 
+function apifuliRunMessage(run) {
+  if (run.stage === "protocol") return "正在检查多账号签到状态…";
+  return run.attentionShown ? "请打开 AI福利站任务页面，检查登录或验证。"
+    : "正在检查 AI福利站今日签到状态，如未登录请在任务页面登录。";
+}
+
 function renderCheckinSite(site, siteName, runMessage, statusLabels, now) {
   const { state } = snapshot;
   const accounts = snapshot.accounts.filter(account => account.site === site);
@@ -256,9 +291,10 @@ function renderCheckinSite(site, siteName, runMessage, statusLabels, now) {
   record.hidden = accounts.length > 0 || !confirmed;
   const amount = result?.amount;
   const balance = result?.balance;
+  const money = value => site === "apifuli" ? formatYuan(value) : `$${value.toFixed(2)}`;
   record.textContent = accounts.length === 0 && confirmed ? [
-    typeof amount === "number" ? `${confirmedToday ? "今日领取" : "上次确认奖励"} $${amount.toFixed(2)}` : "站点未返回奖励金额",
-    typeof balance === "number" ? `${confirmedToday ? "余额" : "上次确认余额"} $${balance.toFixed(2)}` : "",
+    typeof amount === "number" ? `${confirmedToday ? "今日领取" : "上次确认奖励"} ${money(amount)}` : "站点未返回奖励金额",
+    typeof balance === "number" ? `${confirmedToday ? "余额" : "上次确认余额"} ${money(balance)}` : "",
     confirmedAt ? dateTime(confirmedAt, BEIJING_TIME_ZONE) : ""
   ].filter(Boolean).join(" · ") : "";
 }
@@ -269,6 +305,7 @@ function renderDailyStatuses() {
   renderFreegg(now);
   renderCheckinSite("omniai", "OmniAI", omniaiRunMessage, omniaiLabels, now);
   renderCheckinSite("qingxiang", "轻享站", qingxiangRunMessage, qingxiangLabels, now);
+  renderCheckinSite("apifuli", "AI福利站", apifuliRunMessage, apifuliLabels, now);
   renderAccounts(now);
   clearTimeout(dailyStatusTimer);
   const midnight = nextScheduledAt({ time: "00:00", timeZone: BEIJING_TIME_ZONE }, now);
@@ -296,6 +333,7 @@ async function render() {
     : state.run?.task === "freegg" ? freeggRunMessage(state.run)
     : state.run?.task === "omniai" ? omniaiRunMessage(state.run)
     : state.run?.task === "qingxiang" ? qingxiangRunMessage(state.run)
+    : state.run?.task === "apifuli" ? apifuliRunMessage(state.run)
     : state.sequence?.current === "agentrouter" && state.sequence.tasks.length
       ? "先处理 Agent Router，完成后会继续其他网站。当天已成功的站点会跳过。" : running
     ? (state.run.attentionShown ? "打开任务页面，检查 GitHub 登录、授权或网络。完成后会自动记录结果。" : "正在任务标签页完成 GitHub 登录，请稍候。")
@@ -374,9 +412,11 @@ async function render() {
     $("omniaiTime").value = settings.omniaiTime;
     $("qingxiangEnabled").checked = settings.qingxiangEnabled;
     $("qingxiangTime").value = settings.qingxiangTime;
+    $("apifuliEnabled").checked = settings.apifuliEnabled;
+    $("apifuliTime").value = settings.apifuliTime;
   }
   const scheduleTimeZone = settings.enabled ? settings.timeZone : BEIJING_TIME_ZONE;
-  $("next-run").textContent = settings.enabled || settings.apikeyEnabled || settings.chatflowsEnabled || settings.xingchiEnabled || settings.freeggEnabled || settings.omniaiEnabled || settings.qingxiangEnabled
+  $("next-run").textContent = settings.enabled || settings.apikeyEnabled || settings.chatflowsEnabled || settings.xingchiEnabled || settings.freeggEnabled || settings.omniaiEnabled || settings.qingxiangEnabled || settings.apifuliEnabled
     ? `下次检查 ${dateTime(nextAt, scheduleTimeZone)}（${scheduleTimeZone === "UTC" ? "UTC" : "北京时间"}）`
     : "自动任务已关闭，可随时手动执行。";
   $("logs").replaceChildren();
@@ -397,10 +437,6 @@ for (const site of accountSites) {
   addButton.addEventListener("click", () => act(addButton, async () => {
     const nameField = $(`${site}-account-name`);
     const name = nameField.value.trim();
-    if (!name) {
-      nameField.focus();
-      throw new Error("请填写账号名称");
-    }
     $("feedback").textContent = site === "freegg" ? "正在添加 FreeGG 账号，如网站要求安全验证，请在页面完成…"
       : `正在读取 ${accountSiteNames[site]} 当前登录…`;
     const result = await request({ type: "ADD_ACCOUNT", site, name });
@@ -426,7 +462,7 @@ async function act(button, work) {
   finally { button.disabled = false; }
 }
 
-for (const id of ["enabled", "time", "time-zone", "auto-close", "notify", "apikey-enabled", "apikey-time", "chatflows-enabled", "chatflows-time", "xingchi-enabled", "xingchi-time", "freeggEnabled", "freeggTime", "omniaiEnabled", "omniaiTime", "qingxiangEnabled", "qingxiangTime"]) {
+for (const id of ["enabled", "time", "time-zone", "auto-close", "notify", "apikey-enabled", "apikey-time", "chatflows-enabled", "chatflows-time", "xingchi-enabled", "xingchi-time", "freeggEnabled", "freeggTime", "omniaiEnabled", "omniaiTime", "qingxiangEnabled", "qingxiangTime", "apifuliEnabled", "apifuliTime"]) {
   $(id).addEventListener("input", () => { dirty = true; $("feedback").textContent = "设置尚未保存"; });
 }
 $("run").addEventListener("click", () => act($("run"), async () => {
@@ -440,7 +476,7 @@ $("open-task").addEventListener("click", () => act($("open-task"), async () => {
 $("cancel").addEventListener("click", () => act($("cancel"), () => request({ type: "CANCEL" })));
 $("save").addEventListener("click", () => act($("save"), async () => {
   if (!$("time").reportValidity() || !$("apikey-time").reportValidity() || !$("chatflows-time").reportValidity()
-    || !$("xingchi-time").reportValidity() || !$("freeggTime").reportValidity() || !$("omniaiTime").reportValidity() || !$("qingxiangTime").reportValidity()) return;
+    || !$("xingchi-time").reportValidity() || !$("freeggTime").reportValidity() || !$("omniaiTime").reportValidity() || !$("qingxiangTime").reportValidity() || !$("apifuliTime").reportValidity()) return;
   await request({ type: "SAVE_SETTINGS", settings: {
     enabled: $("enabled").checked, time: $("time").value, timeZone: $("time-zone").value,
     autoClose: $("auto-close").checked, notify: $("notify").checked,
@@ -449,7 +485,8 @@ $("save").addEventListener("click", () => act($("save"), async () => {
     xingchiEnabled: $("xingchi-enabled").checked, xingchiTime: $("xingchi-time").value,
     freeggEnabled: $("freeggEnabled").checked, freeggTime: $("freeggTime").value,
     omniaiEnabled: $("omniaiEnabled").checked, omniaiTime: $("omniaiTime").value,
-    qingxiangEnabled: $("qingxiangEnabled").checked, qingxiangTime: $("qingxiangTime").value
+    qingxiangEnabled: $("qingxiangEnabled").checked, qingxiangTime: $("qingxiangTime").value,
+    apifuliEnabled: $("apifuliEnabled").checked, apifuliTime: $("apifuliTime").value
   } });
   dirty = false;
   $("feedback").textContent = "设置已保存";
@@ -463,9 +500,14 @@ chrome.storage.onChanged.addListener((changes, area) => {
     void render().catch(() => {});
   }
 });
-void render().catch(error => {
+void render().then(() => {
+  if (snapshot.accounts.length) {
+    void request({ type: "REFRESH_ACCOUNT_NAMES" }).catch(error => { $("feedback").textContent = error.message; });
+  }
+}).catch(error => {
   $("status-message").textContent = error.message;
   $("freegg-status-message").textContent = "暂时无法读取 FreeGG 状态。请重新打开弹窗。";
   $("omniai-status-message").textContent = "暂时无法读取 OmniAI 状态。请重新打开弹窗。";
   $("qingxiang-status-message").textContent = "暂时无法读取轻享站状态。请重新打开弹窗。";
+  $("apifuli-status-message").textContent = "暂时无法读取 AI福利站状态。请重新打开弹窗。";
 });

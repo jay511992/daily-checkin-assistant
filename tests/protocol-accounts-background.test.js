@@ -9,6 +9,168 @@ const refreshToken = "test-refresh-token-1234567890";
 const renewedToken = "renewed-access-token-1234567890";
 const renewedRefreshToken = "rotated-refresh-token-1234567890";
 
+test("a single account run uses only the selected credential and leaves other accounts and the global queue alone", async context => {
+  const worker = await createProtocolAccountWorker(context, {
+    settings: { apikeyEnabled: true, apikeyTime: "00:00" },
+    accounts: [
+      { id: "a", site: "apikey", name: "A", token: validToken, externalId: "17" },
+      { id: "b", site: "apikey", name: "B", token: renewedToken, externalId: "18" }
+    ],
+    accountStates: { a: { lastResult: { status: "error", at: 1 } } },
+    fetch: request => Response.json({ code: 0, data: request.url.endsWith("/auth/me")
+      ? { id: 18, username: "beta", balance: 20 } : { checked_in: true, reward: 10 } })
+  });
+  assert.equal((await worker.send({ type: "RUN_ACCOUNT_NOW", accountId: "b" })).started, true);
+  await waitFor(() => worker.stored.state.run === null);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(worker.stored.accountStates.b.lastResult.status, "already_checked_in");
+  assert.deepEqual(worker.stored.accountStates.a, { lastResult: { status: "error", at: 1 } });
+  assert.ok(worker.requests.every(request => request.authorization === `Bearer ${renewedToken}` && request.method === "GET"));
+  assert.equal(worker.created.length, 0);
+  assert.ok(!worker.stored.state.sequence);
+});
+
+test("a completed single account is skipped without network requests", async context => {
+  const worker = await createProtocolAccountWorker(context, {
+    accounts: [{ id: "a", site: "apikey", name: "A", token: validToken }],
+    accountStates: { a: { lastSuccessDay: clock(Date.now(), "Asia/Shanghai").day } }
+  });
+  const result = await worker.send({ type: "RUN_ACCOUNT_NOW", accountId: "a" });
+  assert.equal(result.started, false);
+  assert.match(result.message, /今日已签到/);
+  assert.equal(worker.requests.length, 0);
+});
+
+test("a single ChatflowsAI account respects the Beijing noon check-in window", async context => {
+  context.mock.method(Date, "now", () => Date.parse("2026-12-07T03:59:00Z"));
+  const worker = await createProtocolAccountWorker(context, {
+    accounts: [{ id: "a", site: "chatflows", name: "A", token: validToken }]
+  });
+  const result = await worker.send({ type: "RUN_ACCOUNT_NOW", accountId: "a" });
+  if (result.started) {
+    await worker.send({ type: "CANCEL" });
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.equal(result.started, false);
+  assert.match(result.message, /12:00/);
+  assert.equal(worker.requests.length, 0);
+});
+
+test("single account actions reject missing accounts and an existing sequence", async context => {
+  const worker = await createProtocolAccountWorker(context, {
+    accounts: [{ id: "a", site: "apikey", name: "A", token: validToken }]
+  });
+  assert.match((await worker.send({ type: "RUN_ACCOUNT_NOW", accountId: "missing" })).error, /找不到/);
+  worker.stored.state.sequence = { manual: true, tasks: [{ task: "apikey", accountId: "a" }], total: 1 };
+  const result = await worker.send({ type: "RUN_ACCOUNT_NOW", accountId: "a" });
+  assert.equal(result.started, false);
+  assert.match(result.message, /任务.*运行|任务.*进行/);
+  assert.equal(worker.requests.length, 0);
+});
+
+test("overlapping single account actions cannot start another account and cancellation prevents submission", async context => {
+  let release;
+  const worker = await createProtocolAccountWorker(context, {
+    accounts: [
+      { id: "a", site: "apikey", name: "A", token: validToken },
+      { id: "b", site: "apikey", name: "B", token: renewedToken }
+    ],
+    fetch: () => new Promise(resolve => { release = resolve; })
+  });
+  assert.equal((await worker.send({ type: "RUN_ACCOUNT_NOW", accountId: "a" })).started, true);
+  await waitFor(() => typeof release === "function");
+  assert.equal((await worker.send({ type: "RUN_ACCOUNT_NOW", accountId: "b" })).started, false);
+  await worker.send({ type: "CANCEL" });
+  release(Response.json({ id: 17, balance: 10 }));
+  await new Promise(resolve => setImmediate(resolve));
+  await waitFor(() => worker.stored.state.run === null);
+  assert.equal(worker.stored.accountStates.a.lastResult.status, "cancelled");
+  assert.equal(worker.stored.accountStates.b, undefined);
+  assert.deepEqual(worker.requests.map(request => request.method), ["GET"]);
+});
+
+test("FreeGG single account refresh stays available after today's successful refresh", async context => {
+  const worker = await createProtocolAccountWorker(context, {
+    accounts: [{ id: "a", site: "freegg", name: "A", token: validToken, externalId: "17" }],
+    accountStates: { a: { lastSuccessDay: clock(Date.now(), "Asia/Shanghai").day } },
+    fetch: request => Response.json({ success: true, data: request.url.endsWith("/api/status")
+      ? { quota_per_unit: 500000 } : { id: 17, quota: 1500000 } })
+  });
+  assert.equal((await worker.send({ type: "RUN_ACCOUNT_NOW", accountId: "a" })).started, true);
+  await waitFor(() => worker.stored.state.run === null);
+  assert.equal(worker.stored.accountStates.a.lastResult.status, "balance_refreshed");
+  assert.equal(worker.stored.accountStates.a.balance.value, 3);
+  assert.ok(worker.requests.every(request => request.method === "GET"));
+});
+
+test("adding without a note uses the verified website username or login email", async context => {
+  const worker = await createProtocolAccountWorker(context, {
+    capturedToken: validToken,
+    fetch: () => Response.json({ code: 0, data: { id: 17, username: "", email: "alpha@example.com" } })
+  });
+  assert.deepEqual(await worker.send({ type: "ADD_ACCOUNT", site: "omniai", name: "" }), { ok: true });
+  assert.equal(worker.stored.accounts[0].name, "alpha@example.com");
+  assert.equal(worker.stored.accounts[0].identityLabel, "alpha@example.com");
+});
+
+test("automatic names verify account identity, preserve notes and history, and avoid repeated profile reads", async context => {
+  const worker = await createProtocolAccountWorker(context, {
+    accounts: [
+      { id: "a", site: "omniai", name: "工作账号", token: validToken, externalId: "17" },
+      { id: "b", site: "chatflows", name: "当前账号", token: renewedToken, externalId: "18" }
+    ],
+    accountStates: { a: { lastResult: { status: "rewarded", amount: 5, at: 1 }, lastSuccessDay: "2000-01-01" } },
+    fetch: request => Response.json({ code: 0, data: request.authorization === `Bearer ${validToken}`
+      ? { id: 17, username: "alpha", email: "alpha@example.com" }
+      : { id: 18, username: "", email: "beta@example.com" } })
+  });
+  assert.equal((await worker.send({ type: "REFRESH_ACCOUNT_NAMES" })).ok, true);
+  assert.equal(worker.stored.accounts[0].name, "工作账号");
+  assert.equal(worker.stored.accounts[0].identityLabel, "alpha");
+  assert.equal(worker.stored.accounts[1].identityLabel, "beta@example.com");
+  assert.deepEqual(worker.stored.accountStates.a, { lastResult: { status: "rewarded", amount: 5, at: 1 }, lastSuccessDay: "2000-01-01" });
+  const count = worker.requests.length;
+  await worker.send({ type: "REFRESH_ACCOUNT_NAMES" });
+  assert.equal(worker.requests.length, count);
+  assert.ok(worker.requests.every(request => request.method === "GET" && request.credentials === "omit"));
+});
+
+test("automatic names reject a different identity and cannot restore a removed account", async context => {
+  let release;
+  const worker = await createProtocolAccountWorker(context, {
+    accounts: [
+      { id: "a", site: "omniai", name: "A", token: validToken, externalId: "17", identityLabel: "original" },
+      { id: "b", site: "omniai", name: "B", token: renewedToken, externalId: "18" }
+    ],
+    fetch: request => request.authorization === `Bearer ${validToken}`
+      ? Response.json({ code: 0, data: { id: 99, username: "wrong" } })
+      : new Promise(resolve => { release = resolve; })
+  });
+  const refresh = worker.send({ type: "REFRESH_ACCOUNT_NAMES" });
+  await waitFor(() => typeof release === "function");
+  await worker.send({ type: "REMOVE_ACCOUNT", accountId: "b" });
+  release(Response.json({ code: 0, data: { id: 18, username: "removed" } }));
+  assert.equal((await refresh).ok, true);
+  assert.equal(worker.stored.accounts.length, 1);
+  assert.equal(worker.stored.accounts[0].identityLabel, "original");
+  assert.equal(worker.stored.accounts[0].externalId, "17");
+  assert.equal("b" in worker.stored.accountStates, false);
+});
+
+test("automatic name discovery renews an expired session before reading the username", async context => {
+  const worker = await createProtocolAccountWorker(context, {
+    accounts: [{ id: "a", site: "xingchi", name: "当前账号", token: validToken, refreshToken, externalId: "17" }], tabs: [],
+    fetch: request => request.url.endsWith("/auth/refresh")
+      ? Response.json({ code: 0, data: { access_token: renewedToken, refresh_token: renewedRefreshToken, expires_in: 3600 } })
+      : request.authorization === `Bearer ${validToken}` ? new Response(null, { status: 401 })
+        : Response.json({ code: 0, data: { id: 17, username: "renewed-user", balance: 10 } })
+  });
+  assert.equal((await worker.send({ type: "REFRESH_ACCOUNT_NAMES" })).ok, true);
+  assert.equal(worker.stored.accounts[0].token, renewedToken);
+  assert.equal(worker.stored.accounts[0].identityLabel, "renewed-user");
+  assert.ok(worker.requests.every(request => request.method === "GET" || request.url.endsWith("/auth/refresh")));
+});
+
 for (const site of ["apikey", "chatflows", "xingchi", "omniai"]) {
   test(`${site} renews an expired account session and persists the rotated credential`, async context => {
     context.mock.method(Date, "now", () => Date.parse("2026-12-06T05:00:00Z"));

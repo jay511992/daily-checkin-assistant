@@ -65,7 +65,7 @@ test("OmniAI links to check-in and has labeled time and switch controls", () => 
 
 test("OmniAI settings load, validate, preserve unsaved edits and round-trip", async context => {
   const snapshot = { settings: validateSettings({ enabled: false, apikeyEnabled: false,
-    chatflowsEnabled: false, xingchiEnabled: false, freeggEnabled: false, qingxiangEnabled: false }), state: {}, logs: [],
+    chatflowsEnabled: false, xingchiEnabled: false, freeggEnabled: false, qingxiangEnabled: false, apifuliEnabled: false }), state: {}, logs: [],
     nextAt: Date.parse("2026-12-01T00:05:00Z") };
   const { element, requests, renderState } = await loadPopup(context, snapshot);
   assert.equal(element("omniaiEnabled").checked, true);
@@ -150,4 +150,36 @@ test("Qingxiang confirmation rolls over at Beijing midnight without reusing the 
   assert.match(element("qingxiang-last-checkin").textContent, /上次确认奖励 \$0\.25/);
   await renderState({ qingxiangLastResult: { status: "already_checked_in", amount: null, at: now + 1000 } });
   assert.doesNotMatch(element("qingxiang-last-checkin").textContent, /\$0\.25/);
+});
+
+test("APIFuli schedule loads, preserves unsaved changes and saves independently", async context => {
+  const snapshot = { settings: validateSettings({}), state: {}, logs: [] };
+  const { element, requests, renderState } = await loadPopup(context, snapshot);
+  assert.equal(element("apifuliEnabled").checked, true);
+  assert.equal(element("apifuliTime").value, "08:05");
+  element("apifuliTime").value = "10:35";
+  element("apifuliEnabled").checked = false;
+  element("apifuliTime").input();
+  await renderState({});
+  assert.equal(element("apifuliTime").value, "10:35");
+  await element("save").click();
+  assert.equal(snapshot.settings.apifuliTime, "10:35");
+  assert.equal(snapshot.settings.apifuliEnabled, false);
+  assert.ok(requests.some(message => message.type === "SAVE_SETTINGS"));
+});
+
+test("APIFuli yuan rewards roll over at Beijing midnight without reusing yesterday's amount", async context => {
+  const now = Date.parse("2026-12-06T15:59:59Z");
+  const { element, renderState, advanceToMidnight } = await loadPopup(context, {
+    settings: validateSettings({ timeZone: "UTC" }), state: {}, logs: []
+  }, now);
+  await renderState({ apifuliLastResult: { status: "rewarded", amount: 0.00012345, balance: 12.75, at: now } });
+  assert.match(element("apifuli-status-message").textContent, /今日已签到/);
+  assert.match(element("apifuli-last-checkin").textContent, /今日领取 ¥0\.00012345.*余额 ¥12\.75/);
+  assert.doesNotMatch(element("apifuli-last-checkin").textContent, /\$/);
+  advanceToMidnight();
+  assert.match(element("apifuli-status-message").textContent, /上次已签到/);
+  assert.match(element("apifuli-last-checkin").textContent, /上次确认奖励 ¥0\.00012345/);
+  await renderState({ apifuliLastResult: { status: "already_checked_in", amount: null, at: now + 1000 } });
+  assert.doesNotMatch(element("apifuli-last-checkin").textContent, /¥0\.00012345/);
 });

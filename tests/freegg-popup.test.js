@@ -79,7 +79,7 @@ test("FreeGG settings load defaults, keep unsaved edits and round-trip through v
   const snapshot = {
     settings: validateSettings({
       enabled: false, timeZone: "UTC", apikeyEnabled: false, chatflowsEnabled: false, xingchiEnabled: false,
-      omniaiEnabled: false, qingxiangEnabled: false
+      omniaiEnabled: false, qingxiangEnabled: false, apifuliEnabled: false
     }), state: {}, logs: [], nextAt: Date.parse("2026-12-01T00:05:00Z")
   };
   const { element, requests, renderState } = await loadPopup(context, snapshot);

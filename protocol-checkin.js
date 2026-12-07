@@ -1,5 +1,5 @@
-export const PROTOCOL_SITES = Object.freeze(["apikey", "chatflows", "xingchi", "freegg", "omniai", "qingxiang"]);
-export const BALANCE_SITES = Object.freeze(["apikey", "xingchi", "freegg", "qingxiang"]);
+export const PROTOCOL_SITES = Object.freeze(["apikey", "chatflows", "xingchi", "freegg", "omniai", "qingxiang", "apifuli"]);
+export const BALANCE_SITES = Object.freeze(["apikey", "xingchi", "freegg", "qingxiang", "apifuli"]);
 
 const ACCOUNT_API = Object.freeze({
   apikey: { origin: "https://apikey.casa", profile: "/api/v1/auth/me" },
@@ -7,7 +7,8 @@ const ACCOUNT_API = Object.freeze({
   xingchi: { origin: "https://api.xingchiapi.com", profile: "/api/v1/user/checkin?timezone=Asia%2FShanghai", balance: "/api/v1/auth/me" },
   freegg: { origin: "https://freegg.app", profile: "/api/user/self" },
   omniai: { origin: "https://sub.omniai.cc", profile: "/api/checkin/status" },
-  qingxiang: { origin: "https://gogo.aiqingxiang.xyz", profile: "/api/v1/check-in/status?timezone=Asia%2FShanghai", balance: "/api/v1/auth/me" }
+  qingxiang: { origin: "https://gogo.aiqingxiang.xyz", profile: "/api/v1/check-in/status?timezone=Asia%2FShanghai", balance: "/api/v1/auth/me" },
+  apifuli: { origin: "https://apifuli.com", profile: "/api/v1/redeem/checkin?timezone=Asia%2FShanghai", balance: "/api/v1/auth/me" }
 });
 
 const boundedNumber = value => {
@@ -33,7 +34,7 @@ async function apiRequest(site, token, path, method = "GET", fetchImpl = fetch, 
     headers,
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(25000)]) : AbortSignal.timeout(25000)
   };
-  if (site === "xingchi" || site === "qingxiang") {
+  if (site === "xingchi" || site === "qingxiang" || site === "apifuli") {
     headers["Content-Type"] = "application/json";
     headers["X-User-UI-Request"] = "1";
   }
@@ -102,7 +103,22 @@ function accountMetadata(site, data) {
   if (!data || typeof data !== "object") throw new Error("账号登录状态无效，请重新添加账号");
   const id = Number(data.id);
   if (!Number.isSafeInteger(id) || id <= 0) throw new Error("账号登录状态无效，请重新添加账号");
-  return { externalId: String(id), identityLabel: typeof data.username === "string" ? data.username.slice(0, 64) : "" };
+  const label = [data.username, data.email].find(value => typeof value === "string" && value.trim());
+  const identityLabel = label ? label.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 64) : `账号 #${id}`;
+  return { externalId: String(id), identityLabel };
+}
+
+export async function readProtocolAccountIdentity(site, token, fetchImpl = fetch, { expectedExternalId, signal } = {}) {
+  assertToken(site, token);
+  try {
+    const path = site === "freegg" ? "/api/user/self" : "/api/v1/auth/me";
+    const profile = apiKeyData(await apiRequest(site, token, path, "GET", fetchImpl, signal));
+    const metadata = accountMetadata(site, profile);
+    if (expectedExternalId && metadata.externalId !== expectedExternalId) throw new Error("needs_login");
+    return { status: "identity_verified", ...metadata };
+  } catch (error) {
+    return unauthorizedResult(error);
+  }
 }
 
 async function accountBalanceDetails(site, token, fetchImpl, signal) {
@@ -174,6 +190,26 @@ export async function runProtocolCheckin(site, token, fetchImpl = fetch, { expec
   assertToken(site, token);
   try {
     if (site === "freegg") return await readProtocolAccountBalance(site, token, fetchImpl, { expectedExternalId, signal });
+    if (site === "apifuli") {
+      const identity = await accountBalanceDetails(site, token, fetchImpl, signal);
+      if (expectedExternalId && identity.externalId !== expectedExternalId) throw new Error("needs_login");
+      const statusPath = ACCOUNT_API[site].profile;
+      const current = wrappedData(await apiRequest(site, token, statusPath, "GET", fetchImpl, signal));
+      if (typeof current.enabled !== "boolean" || typeof current.checked_in !== "boolean") throw new Error("invalid_response");
+      if (current.checked_in) return { ...confirmedResult(site, "already_checked_in", boundedNumber(current.reward), identity.balance), externalId: identity.externalId };
+      if (!current.enabled) return { status: "unavailable" };
+      let conflict = false;
+      try { await apiRequest(site, token, "/api/v1/redeem/checkin", "POST", fetchImpl, signal); }
+      catch (error) {
+        if (error.message !== "already_checked_in") throw error;
+        conflict = true;
+      }
+      const confirmed = wrappedData(await apiRequest(site, token, statusPath, "GET", fetchImpl, signal));
+      if (confirmed.checked_in !== true) throw new Error("invalid_response");
+      return await withAccountBalance(site, token,
+        confirmedResult(site, conflict ? "already_checked_in" : "rewarded", boundedNumber(confirmed.reward), null),
+        fetchImpl, { expectedExternalId: identity.externalId, signal });
+    }
     if (site === "qingxiang") {
       const identity = await accountBalanceDetails(site, token, fetchImpl, signal);
       if (expectedExternalId && identity.externalId !== expectedExternalId) throw new Error("needs_login");
@@ -192,17 +228,18 @@ export async function runProtocolCheckin(site, token, fetchImpl = fetch, { expec
       }
       const available = availability?.checked_in === false || availability?.checkedIn === false;
       if (!available) throw new Error("invalid_response");
-      if (typeof availability.enabled !== "boolean") throw new Error("invalid_response");
-      if (availability.enabled !== true || (typeof availability.reward === "number" && availability.reward <= 0)) {
+      if (availability.enabled !== undefined && typeof availability.enabled !== "boolean") throw new Error("invalid_response");
+      const reward = boundedNumber(availability.reward);
+      if (availability.enabled === false || reward === 0) {
         return { status: "unavailable", externalId: identity.externalId };
       }
-      if (!availability || typeof availability !== "object") throw new Error("invalid_response");
+      if (reward === null) throw new Error("invalid_response");
       if (signal?.aborted) throw new Error("cancelled");
       const claim = apiKeyData(await apiRequest(site, token, "/api/v1/redeem/checkin", "POST", fetchImpl, signal));
       if (!(claim?.checked_in === true || claim?.checkedIn === true)) throw new Error("invalid_response");
       let updated = null;
       try { updated = apiKeyData(await apiRequest(site, token, "/api/v1/auth/me", "GET", fetchImpl, signal)); } catch {}
-      const amount = boundedNumber(claim.reward) ?? boundedNumber(availability.reward);
+      const amount = boundedNumber(claim.reward) ?? reward;
       const balance = boundedNumber(updated?.balance);
       const balanceBefore = boundedNumber(user.balance);
       return {

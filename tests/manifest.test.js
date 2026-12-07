@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { SITE, APIKEY_SITE, CHATFLOWS_SITE, XINGCHI_SITE, FREEGG_SITE, QINGXIANG_SITE } from "../core.js";
+import { SITE, APIKEY_SITE, CHATFLOWS_SITE, XINGCHI_SITE, FREEGG_SITE, QINGXIANG_SITE, APIFULI_SITE } from "../core.js";
 
 const manifest = JSON.parse(await readFile(new URL("../manifest.json", import.meta.url), "utf8"));
 const popup = await readFile(new URL("../popup.html", import.meta.url), "utf8");
@@ -10,11 +10,12 @@ const chatflowsBridge = await readFile(new URL("../chatflows-bridge.js", import.
 const xingchiBridge = await readFile(new URL("../xingchi-bridge.js", import.meta.url), "utf8");
 const omniaiBridge = await readFile(new URL("../omniai-bridge.js", import.meta.url), "utf8");
 const qingxiangBridge = await readFile(new URL("../qingxiang-bridge.js", import.meta.url), "utf8");
+const apifuliBridge = await readFile(new URL("../apifuli-bridge.js", import.meta.url), "utf8");
 
 test("Chrome manifest is MV3 with only the target site host permissions", () => {
   assert.equal(manifest.manifest_version, 3);
   assert.deepEqual([...manifest.host_permissions].sort(), [
-    "https://agentrouter.org/*", "https://ai.chatflowsai.com/*", "https://api.xingchiapi.com/*", "https://apikey.casa/*",
+    "https://agentrouter.org/*", "https://ai.chatflowsai.com/*", "https://api.xingchiapi.com/*", "https://apifuli.com/*", "https://apikey.casa/*",
     "https://freegg.app/*", "https://gogo.aiqingxiang.xyz/*", "https://ps.air-outer.com/*", "https://sub.omniai.cc/*", "https://xingchiapi.com/*"
   ]);
   assert.ok(manifest.permissions.includes("declarativeNetRequestWithHostAccess"));
@@ -26,7 +27,7 @@ test("Chrome manifest is MV3 with only the target site host permissions", () => 
 test("page observation and extension bridge only run on the intended site", () => {
   assert.deepEqual(manifest.content_scripts.map(script => script.matches), [
     ["https://ps.air-outer.com/*"], ["https://ps.air-outer.com/*"], ["https://apikey.casa/*"],
-    ["https://ai.chatflowsai.com/*"], ["https://xingchiapi.com/*"], ["https://freegg.app/*"], ["https://sub.omniai.cc/*"], ["https://gogo.aiqingxiang.xyz/*"]
+    ["https://ai.chatflowsai.com/*"], ["https://xingchiapi.com/*"], ["https://freegg.app/*"], ["https://sub.omniai.cc/*"], ["https://gogo.aiqingxiang.xyz/*"], ["https://apifuli.com/*"]
   ]);
   assert.equal(manifest.content_scripts[0].world, "MAIN");
   assert.equal(manifest.content_scripts[2].js[0], "apikey-bridge.js");
@@ -40,7 +41,8 @@ test("protocol account capture stays in isolated bridges limited to their declar
     ["chatflows", "chatflows-bridge.js", "https://ai.chatflowsai.com/*", chatflowsBridge],
     ["xingchi", "xingchi-bridge.js", "https://xingchiapi.com/*", xingchiBridge],
     ["omniai", "omniai-bridge.js", "https://sub.omniai.cc/*", omniaiBridge],
-    ["qingxiang", "qingxiang-bridge.js", "https://gogo.aiqingxiang.xyz/*", qingxiangBridge]
+    ["qingxiang", "qingxiang-bridge.js", "https://gogo.aiqingxiang.xyz/*", qingxiangBridge],
+    ["apifuli", "apifuli-bridge.js", "https://apifuli.com/*", apifuliBridge]
   ];
   for (const [site, scriptName, match, source] of captures) {
     const entry = manifest.content_scripts.find(script => script.js.includes(scriptName));
@@ -73,7 +75,7 @@ test("popup site names link directly to each user page in a new tab", () => {
   for (const [name, url] of Object.entries({
     "Agent Router": `${SITE}/console`, "apikey.casa": `${APIKEY_SITE}/redeem`,
     ChatflowsAI: `${CHATFLOWS_SITE}/checkin/`, "星驰 API": `${XINGCHI_SITE}/dashboard`, FreeGG: `${FREEGG_SITE}/dashboard/overview`,
-    "轻享站": `${QINGXIANG_SITE}/check-in`
+    "轻享站": `${QINGXIANG_SITE}/check-in`, "AI福利站": `${APIFULI_SITE}/checkin`
   })) {
     assert.ok(links[name]?.includes(`href="${url}"`), `${name} should link to ${url}`);
     assert.match(links[name], /\btarget="_blank"/);

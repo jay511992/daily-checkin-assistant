@@ -60,7 +60,8 @@ async function loadPopup(context, snapshot) {
   } };
 }
 
-const sites = ["apikey", "chatflows", "xingchi", "freegg", "omniai", "qingxiang"];
+const sites = ["apikey", "chatflows", "xingchi", "freegg", "omniai", "qingxiang", "apifuli"];
+const accountAction = (row, className) => row.children.flatMap(child => [child, ...child.children]).find(child => child.className === className);
 
 test("all account managers add the current login without manual credential fields", () => {
   for (const site of sites) {
@@ -77,6 +78,46 @@ test("FreeGG add action sends only the current account name", async context => {
   element("freegg-account-name").value = " FreeGG A ";
   await element("freegg-add-account").click();
   assert.deepEqual(requests.find(message => message.type === "ADD_ACCOUNT"), { type: "ADD_ACCOUNT", site: "freegg", name: "FreeGG A" });
+});
+
+test("an empty optional note still captures the current website account", async context => {
+  const { element, requests } = await loadPopup(context, { settings: {}, state: {}, logs: [], accounts: [], accountStates: {} });
+  await element("omniai-add-account").click();
+  assert.deepEqual(requests.find(message => message.type === "ADD_ACCOUNT"), { type: "ADD_ACCOUNT", site: "omniai", name: "" });
+});
+
+test("account rows show website names with notes and target only their own account", async context => {
+  const { element, requests } = await loadPopup(context, {
+    settings: {}, state: {}, logs: [], accountStates: {},
+    accounts: [
+      { id: "a", site: "apikey", name: "工作账号", identityLabel: "alpha" },
+      { id: "b", site: "apikey", name: "当前账号", identityLabel: "beta@example.com" },
+      { id: "f", site: "freegg", name: "Free", identityLabel: "free-user" }
+    ]
+  });
+  const [first, second] = element("apikey-accounts").children;
+  assert.equal(first.children.find(child => child.className === "account-row-name").textContent, "alpha");
+  assert.match(first.children.find(child => child.className === "account-row-note").textContent, /工作账号/);
+  assert.equal(second.children.find(child => child.className === "account-row-name").textContent, "beta@example.com");
+  await second.children.find(child => child.className === "account-row-run").click();
+  assert.deepEqual(requests.find(message => message.type === "RUN_ACCOUNT_NOW"), { type: "RUN_ACCOUNT_NOW", accountId: "b" });
+  assert.ok(requests.some(message => message.type === "REFRESH_ACCOUNT_NAMES"));
+  assert.equal(element("freegg-accounts").children[0].children.find(child => child.className === "account-row-run").textContent, "刷新余额");
+});
+
+test("account buttons reflect today's completion and another running task", async context => {
+  const snapshot = {
+    settings: {}, state: {}, logs: [], accounts: [{ id: "a", site: "apikey", name: "A" }],
+    accountStates: { a: { lastSuccessDay: clock(Date.now(), "Asia/Shanghai").day } }
+  };
+  const { element, renderAccounts } = await loadPopup(context, snapshot);
+  let button = element("apikey-accounts").children[0].children.find(child => child.className === "account-row-run");
+  assert.equal(button.textContent, "已签到");
+  assert.equal(button.disabled, true);
+  snapshot.state.run = { task: "omniai", stage: "protocol", accountId: "other" };
+  await renderAccounts(snapshot.accounts);
+  button = element("apikey-accounts").children[0].children.find(child => child.className === "account-row-run");
+  assert.equal(button.disabled, true);
 });
 
 test("Qingxiang account actions use the current login and show dollars separately from check-in", async context => {
@@ -96,6 +137,29 @@ test("Qingxiang account actions use the current login and show dollars separatel
   assert.ok(requests.some(message => message.type === "REFRESH_ACCOUNT_BALANCES" && message.site === "qingxiang"));
 });
 
+test("APIFuli account actions show yuan balances and today's confirmed reward", async context => {
+  const { element, requests, renderAccounts } = await loadPopup(context, {
+    settings: {}, state: {}, logs: [], accounts: [], accountStates: {}
+  });
+  element("apifuli-account-name").value = " 福利 A ";
+  await element("apifuli-add-account").click();
+  assert.deepEqual(requests.find(message => message.type === "ADD_ACCOUNT"), { type: "ADD_ACCOUNT", site: "apifuli", name: "福利 A" });
+  for (const status of ["rewarded", "already_checked_in"]) {
+    await renderAccounts([{ id: "fuli-a", site: "apifuli", name: "福利 A" }], {
+      "fuli-a": { balance: { value: 12.75012345, at: Date.now() },
+        lastResult: { status, amount: 0.00012345, at: Date.now() } }
+    });
+    const row = element("apifuli-accounts").children[0];
+    assert.match(row.children.find(child => child.className === "account-row-balance").textContent, /余额 ¥12\.75012345/);
+    assert.match(row.children.find(child => child.className === "account-row-result").textContent, /奖励 ¥0\.00012345/);
+    const update = accountAction(row, "account-row-login");
+    await update.click();
+    assert.ok(requests.some(message => message.type === "UPDATE_ACCOUNT_LOGIN" && message.accountId === "fuli-a"));
+  }
+  await element("apifuli-refresh-balances").click();
+  assert.ok(requests.some(message => message.type === "REFRESH_ACCOUNT_BALANCES" && message.site === "apifuli"));
+});
+
 test("account balance remains visible separately from a failed check-in", async context => {
   const { element } = await loadPopup(context, {
     settings: {}, state: {}, logs: [], accounts: [{ id: "api-a", site: "apikey", name: "A" }],
@@ -112,13 +176,13 @@ test("saved protocol accounts can update their login by account ID without delet
     accounts: [{ id: "api-a", site: "apikey", name: "A" }, { id: "free-a", site: "freegg", name: "Free A" }],
     accountStates: { "api-a": { lastResult: { status: "needs_login" } } }
   });
-  const update = element("apikey-accounts").children[0].children.find(item => item.className === "account-row-login");
+  const update = accountAction(element("apikey-accounts").children[0], "account-row-login");
   assert.ok(update);
   await update.click();
   assert.deepEqual(requests.find(message => message.type === "UPDATE_ACCOUNT_LOGIN"), { type: "UPDATE_ACCOUNT_LOGIN", accountId: "api-a" });
   assert.match(element("feedback").textContent, /登录已更新/);
   assert.equal(requests.some(message => message.type === "REMOVE_ACCOUNT"), false);
-  assert.equal(element("freegg-accounts").children[0].children.some(item => item.className === "account-row-login"), false);
+  assert.equal(accountAction(element("freegg-accounts").children[0], "account-row-login"), undefined);
 });
 
 test("popup lists token-free account identity and independent result using text nodes", async context => {
@@ -182,7 +246,7 @@ test("add and remove actions use only site and display name or account ID", asyn
   const add = requests.find(message => message.type === "ADD_ACCOUNT");
   assert.deepEqual(add, { type: "ADD_ACCOUNT", site: "chatflows", name: "工作账号" });
   assert.equal(element("feedback").textContent, "ChatflowsAI账号已添加");
-  await element("chatflows-accounts").children[0].children[2].click();
+  await accountAction(element("chatflows-accounts").children[0], "account-row-remove").click();
   assert.deepEqual(requests.find(message => message.type === "REMOVE_ACCOUNT"), { type: "REMOVE_ACCOUNT", accountId: "acct-1" });
   assert.equal(element("feedback").textContent, "ChatflowsAI账号已移除");
 });

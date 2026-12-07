@@ -33,12 +33,12 @@ test("FreeGG daily success, block, automatic cap, active run and retry delay all
 test("FreeGG is fifth and OmniAI sixth in sequence, with independent completion and manual toggles", () => {
   const settings = validateSettings({ freeggEnabled: false });
   const noon = due + 4 * 3600000;
-  assert.deepEqual(pendingTaskSequence(settings, {}, noon), ["agentrouter", "apikey", "chatflows", "xingchi", "freegg", "omniai", "qingxiang"]);
+  assert.deepEqual(pendingTaskSequence(settings, {}, noon), ["agentrouter", "apikey", "chatflows", "xingchi", "freegg", "omniai", "qingxiang", "apifuli"]);
   assert.equal(pendingTaskSequence(settings, {}, noon, { manual: false }).includes("freegg"), false);
   const completed = { lastLoginDay: day, apikeyLastSuccessDay: day, chatflowsLastSuccessDay: day, xingchiLastSuccessDay: day };
-  assert.deepEqual(pendingTaskSequence(settings, completed, noon), ["freegg", "omniai", "qingxiang"]);
+  assert.deepEqual(pendingTaskSequence(settings, completed, noon), ["freegg", "omniai", "qingxiang", "apifuli"]);
   assert.equal(nextDueTask({ ...settings, freeggEnabled: true }, completed, noon), "freegg");
-  assert.deepEqual(pendingTaskSequence(settings, { ...completed, freeggLastSuccessDay: day }, noon), ["omniai", "qingxiang"]);
+  assert.deepEqual(pendingTaskSequence(settings, { ...completed, freeggLastSuccessDay: day }, noon), ["omniai", "qingxiang", "apifuli"]);
 });
 
 test("FreeGG records only page refresh, drops arbitrary text and account values, and rejects reward claims", () => {

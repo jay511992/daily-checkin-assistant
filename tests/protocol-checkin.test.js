@@ -35,6 +35,17 @@ test("validates a captured account token with its site's read-only endpoint", as
   }
 });
 
+test("website account labels use username, then email, then account ID", async () => {
+  for (const [profile, label] of [
+    [{ id: 17, username: " alpha ", email: "alpha@example.com" }, "alpha"],
+    [{ id: 17, username: "  ", email: "alpha@example.com" }, "alpha@example.com"],
+    [{ id: 17 }, "账号 #17"]
+  ]) {
+    const result = await validateProtocolAccount("omniai", token, async () => response(profile));
+    assert.equal(result.identityLabel, label);
+  }
+});
+
 test("queries before claiming on all sites and omits cookies from every request", async () => {
   const cases = [
     { site: "apikey", replies: [
@@ -68,12 +79,39 @@ test("queries before claiming on all sites and omits cookies from every request"
   }
 });
 
+test("apikey claims the published reward when its status omits enabled", async () => {
+  const calls = [];
+  const replies = [
+    { id: 17, username: "alpha", balance: 12.5 },
+    { reward: 10, checked_in: false, date: "2026-12-07" },
+    { reward: 10, checked_in: true, date: "2026-12-07" },
+    { id: 17, username: "alpha", balance: 22.5 }
+  ];
+  const result = await runProtocolCheckin("apikey", token, async (url, options) => {
+    calls.push({ url, method: options.method });
+    return response(replies[calls.length - 1]);
+  }, { expectedExternalId: "17" });
+
+  assert.deepEqual(result, { status: "rewarded", amount: 10, balance: 22.5, externalId: "17", balanceDelta: 10 });
+  assert.deepEqual(calls, [
+    { url: "https://apikey.casa/api/v1/auth/me", method: "GET" },
+    { url: "https://apikey.casa/api/v1/redeem/checkin", method: "GET" },
+    { url: "https://apikey.casa/api/v1/redeem/checkin", method: "POST" },
+    { url: "https://apikey.casa/api/v1/auth/me", method: "GET" }
+  ]);
+});
+
 test("already-claimed, disabled, and malformed statuses never claim", async () => {
   const fixtures = [
     ["apikey", [{ id: 17 }, { checked_in: true, reward: 2 }], "already_checked_in"],
     ["apikey", [{ id: 17 }, { checked_in: false, enabled: false, reward: 0 }], "unavailable"],
+    ["apikey", [{ id: 17 }, { checked_in: false, reward: 0, date: "2026-12-07" }], "unavailable"],
     ["apikey", [{ id: 17 }, { checked_in: false }], "error"],
-    ["apikey", [{ id: 17 }, { checked_in: false, enabled: "yes" }], "error"],
+    ["apikey", [{ id: 17 }, { checked_in: false, enabled: true }], "error"],
+    ["apikey", [{ id: 17 }, { checked_in: false, reward: null }], "error"],
+    ["apikey", [{ id: 17 }, { checked_in: false, reward: -1 }], "error"],
+    ["apikey", [{ id: 17 }, { checked_in: false, reward: "invalid" }], "error"],
+    ["apikey", [{ id: 17 }, { checked_in: false, enabled: "yes", reward: 10 }], "error"],
     ["chatflows", [{ can_checkin: false, balance: 6 }], "already_checked_in"],
     ["xingchi", [{ enabled: true, claimed_today: true, total_amount: 9 }, { id: 18, balance: 9.5 }], "already_checked_in"],
     ["xingchi", [{ enabled: false, claimed_today: false }], "unavailable"],

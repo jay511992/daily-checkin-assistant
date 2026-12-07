@@ -49,3 +49,15 @@ test("session observation stays in the declared top-level HTTPS sites", () => {
   page.check();
   assert.equal(page.messages.length, 1);
 });
+
+test("APIFuli page session rotation is attributed only to its own saved accounts", () => {
+  const page = load({ url: "https://apifuli.com/checkin" });
+  assert.equal(page.messages.length, 1);
+  assert.equal(page.messages[0].site, "apifuli");
+  assert.equal(page.messages[0].externalId, "17");
+  page.storage.set("refresh_token", "fuli-rotated-refresh-fixture".repeat(2));
+  page.check();
+  assert.equal(page.messages.length, 2);
+  assert.equal(page.messages[1].site, "apifuli");
+  assert.equal(load({ url: "http://apifuli.com/checkin" }).messages.length, 0);
+});

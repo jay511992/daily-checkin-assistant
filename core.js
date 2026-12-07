@@ -7,6 +7,7 @@ export const XINGCHI_API = "https://api.xingchiapi.com";
 export const FREEGG_SITE = "https://freegg.app";
 export const OMNIAI_SITE = "https://sub.omniai.cc";
 export const QINGXIANG_SITE = "https://gogo.aiqingxiang.xyz";
+export const APIFULI_SITE = "https://apifuli.com";
 export const CALLBACK_RULE_ID = 73101;
 export const AGENTROUTER_QUOTA_PER_UNIT = 500000;
 export const RETRY_DELAY = 30 * 60 * 1000;
@@ -30,6 +31,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   omniaiTime: "08:05",
   qingxiangEnabled: true,
   qingxiangTime: "08:05",
+  apifuliEnabled: true,
+  apifuliTime: "08:05",
   autoClose: true,
   notify: true
 });
@@ -59,14 +62,15 @@ export function clock(now, timeZone) {
 
 export function validateSettings(input) {
   const result = { ...DEFAULT_SETTINGS };
-  for (const key of ["enabled", "autoClose", "notify", "apikeyEnabled", "chatflowsEnabled", "xingchiEnabled", "freeggEnabled", "omniaiEnabled", "qingxiangEnabled"]) {
+  for (const key of ["enabled", "autoClose", "notify", "apikeyEnabled", "chatflowsEnabled", "xingchiEnabled", "freeggEnabled", "omniaiEnabled", "qingxiangEnabled", "apifuliEnabled"]) {
     if (key in input) {
       if (typeof input[key] !== "boolean") throw new Error(key === "apikeyEnabled" ? "apikey.casa 开关设置无效"
         : key === "chatflowsEnabled" ? "ChatflowsAI 开关设置无效"
           : key === "xingchiEnabled" ? "星驰 API 开关设置无效"
             : key === "freeggEnabled" ? "FreeGG 开关设置无效"
               : key === "omniaiEnabled" ? "OmniAI 开关设置无效"
-                : key === "qingxiangEnabled" ? "轻享站开关设置无效" : "开关设置无效");
+                : key === "qingxiangEnabled" ? "轻享站开关设置无效"
+                  : key === "apifuliEnabled" ? "AI福利站开关设置无效" : "开关设置无效");
       result[key] = input[key];
     }
   }
@@ -102,6 +106,10 @@ export function validateSettings(input) {
     if (typeof input.qingxiangTime !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(input.qingxiangTime)) throw new Error("请输入有效的轻享站每日时间");
     result.qingxiangTime = input.qingxiangTime;
   }
+  if ("apifuliTime" in input) {
+    if (typeof input.apifuliTime !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(input.apifuliTime)) throw new Error("请输入有效的 AI福利站每日时间");
+    result.apifuliTime = input.apifuliTime;
+  }
   return result;
 }
 
@@ -125,7 +133,8 @@ export function dailyTaskDue(settings, state, task, now = Date.now()) {
   const enabled = task === "agentrouter" ? settings.enabled
     : task === "apikey" ? settings.apikeyEnabled : task === "chatflows" ? settings.chatflowsEnabled
       : task === "xingchi" ? settings.xingchiEnabled : task === "freegg" ? settings.freeggEnabled
-        : task === "omniai" ? settings.omniaiEnabled : task === "qingxiang" ? settings.qingxiangEnabled : false;
+        : task === "omniai" ? settings.omniaiEnabled : task === "qingxiang" ? settings.qingxiangEnabled
+          : task === "apifuli" ? settings.apifuliEnabled : false;
   if (!enabled) return false;
   const timeZone = task === "agentrouter" ? settings.timeZone : "Asia/Shanghai";
   const current = clock(now, timeZone);
@@ -136,7 +145,7 @@ export function dailyTaskDue(settings, state, task, now = Date.now()) {
   const [hour, minute] = (task === "agentrouter" ? settings.time
     : task === "apikey" ? settings.apikeyTime : task === "chatflows" ? settings.chatflowsTime
       : task === "freegg" ? settings.freeggTime : task === "omniai" ? settings.omniaiTime
-        : task === "qingxiang" ? settings.qingxiangTime : settings.xingchiTime).split(":").map(Number);
+        : task === "qingxiang" ? settings.qingxiangTime : task === "apifuli" ? settings.apifuliTime : settings.xingchiTime).split(":").map(Number);
   const blockedDay = task === "agentrouter" ? state.blockedDay : state[`${prefix}BlockedDay`];
   const attemptDay = task === "agentrouter" ? state.attemptDay : state[`${prefix}AttemptDay`];
   const attempts = task === "agentrouter" ? state.automaticAttempts : state[`${prefix}AutomaticAttempts`];
@@ -196,6 +205,7 @@ export function pendingTaskSequence(settings, state, now = Date.now(), { manual 
   appendProtocolOrLegacy("freegg");
   appendProtocolOrLegacy("omniai");
   appendProtocolOrLegacy("qingxiang");
+  appendProtocolOrLegacy("apifuli");
   return tasks;
 }
 
@@ -207,7 +217,12 @@ export function nextDueTask(settings, state, now = Date.now()) {
   if (dailyTaskDue(settings, state, "freegg", now)) return "freegg";
   if (dailyTaskDue(settings, state, "omniai", now)) return "omniai";
   if (dailyTaskDue(settings, state, "qingxiang", now)) return "qingxiang";
+  if (dailyTaskDue(settings, state, "apifuli", now)) return "apifuli";
   return null;
+}
+
+export function formatYuan(value) {
+  return `¥${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 8 })}`;
 }
 
 export function resultForTask(task, payload = {}) {
@@ -250,16 +265,17 @@ export function resultForTask(task, payload = {}) {
     }
     return { status: "error", message: typeof payload.message === "string" ? payload.message.slice(0, 240) : `${siteName} 签到结果未确认，请打开任务页面查看`, ...common };
   }
-  if (task === "omniai" || task === "qingxiang") {
-    const siteName = task === "qingxiang" ? "轻享站" : "OmniAI";
+  if (task === "omniai" || task === "qingxiang" || task === "apifuli") {
+    const siteName = task === "apifuli" ? "AI福利站" : task === "qingxiang" ? "轻享站" : "OmniAI";
     const amount = typeof payload.amount === "number" && Number.isFinite(payload.amount) && payload.amount >= 0 && payload.amount <= 1e15 ? payload.amount : null;
     const balance = typeof payload.balance === "number" && Number.isFinite(payload.balance) && payload.balance >= 0 && payload.balance <= 1e15 ? payload.balance : null;
+    const rewardLabel = amount === null ? "" : task === "apifuli" ? formatYuan(amount) : `$${amount.toFixed(2)}`;
     if (payload.status === "rewarded") return {
-      status: "rewarded", message: `${siteName} 签到成功${amount === null ? "" : `，已领取 $${amount.toFixed(2)}`}`,
+      status: "rewarded", message: `${siteName} 签到成功${amount === null ? "" : `，已领取 ${rewardLabel}`}`,
       amount, balance
     };
     if (payload.status === "already_checked_in") return {
-      status: "already_checked_in", message: `${siteName} 今天已签到${amount === null ? "" : `，今日领取 $${amount.toFixed(2)}`}`,
+      status: "already_checked_in", message: `${siteName} 今天已签到${amount === null ? "" : `，今日领取 ${rewardLabel}`}`,
       amount, balance
     };
     if (["needs_login", "needs_attention", "cancelled", "unavailable", "interrupted"].includes(payload.status)) {

@@ -59,7 +59,7 @@ async function restoredWorker(context, startedAt) {
   const listeners = {};
   const event = key => ({ addListener(listener) { listeners[key] = listener; } });
   const stored = {
-    settings: { enabled: false, apikeyEnabled: false, chatflowsEnabled: false, xingchiEnabled: true, freeggEnabled: false, omniaiEnabled: false, qingxiangEnabled: false, notify: false, autoClose: false },
+    settings: { enabled: false, apikeyEnabled: false, chatflowsEnabled: false, xingchiEnabled: true, freeggEnabled: false, omniaiEnabled: false, qingxiangEnabled: false, apifuliEnabled: false, notify: false, autoClose: false },
     state: { ...saved, run: { id: "old-run", task: "xingchi", startedAt, tabId: 2 } }, logs: []
   };
   const opened = [];

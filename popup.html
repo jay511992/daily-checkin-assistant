@@ -41,7 +41,7 @@
           <button id="apikey-refresh-balances" class="balance-refresh" type="button" hidden>刷新余额</button>
           <details class="account-editor" id="apikey-add-form">
             <summary>添加账号</summary>
-            <div class="account-add"><label class="visually-hidden" for="apikey-account-name">apikey.casa 账号名称</label><input id="apikey-account-name" type="text" maxlength="48" placeholder="账号名称" autocomplete="off"><button id="apikey-add-account" type="button">添加账号</button></div>
+            <div class="account-add"><label class="visually-hidden" for="apikey-account-name">apikey.casa 账号备注（可选）</label><input id="apikey-account-name" type="text" maxlength="48" placeholder="备注（可选，自动读取网站账号）" autocomplete="off"><button id="apikey-add-account" type="button">添加账号</button></div>
             <p class="account-help">先在 apikey.casa 登录，并将该页面切到前台。切换登录后可继续添加。</p>
           </details>
         </div>
@@ -55,7 +55,7 @@
           <h2><span id="chatflows-status-dot" class="status-dot" aria-hidden="true"></span><a href="https://ai.chatflowsai.com/checkin/" target="_blank" rel="noopener noreferrer">ChatflowsAI</a></h2>
           <details class="account-editor" id="chatflows-add-form">
             <summary>添加账号</summary>
-            <div class="account-add"><label class="visually-hidden" for="chatflows-account-name">ChatflowsAI 账号名称</label><input id="chatflows-account-name" type="text" maxlength="48" placeholder="账号名称" autocomplete="off"><button id="chatflows-add-account" type="button">添加账号</button></div>
+            <div class="account-add"><label class="visually-hidden" for="chatflows-account-name">ChatflowsAI 账号备注（可选）</label><input id="chatflows-account-name" type="text" maxlength="48" placeholder="备注（可选，自动读取网站账号）" autocomplete="off"><button id="chatflows-add-account" type="button">添加账号</button></div>
             <p class="account-help">先在 ChatflowsAI 登录，并将该页面切到前台。切换登录后可继续添加。</p>
           </details>
         </div>
@@ -70,7 +70,7 @@
           <button id="xingchi-refresh-balances" class="balance-refresh" type="button" hidden>刷新余额</button>
           <details class="account-editor" id="xingchi-add-form">
             <summary>添加账号</summary>
-            <div class="account-add"><label class="visually-hidden" for="xingchi-account-name">星驰 API 账号名称</label><input id="xingchi-account-name" type="text" maxlength="48" placeholder="账号名称" autocomplete="off"><button id="xingchi-add-account" type="button">添加账号</button></div>
+            <div class="account-add"><label class="visually-hidden" for="xingchi-account-name">星驰 API 账号备注（可选）</label><input id="xingchi-account-name" type="text" maxlength="48" placeholder="备注（可选，自动读取网站账号）" autocomplete="off"><button id="xingchi-add-account" type="button">添加账号</button></div>
             <p class="account-help">先在星驰 API 登录，并将仪表盘切到前台。切换登录后可继续添加。</p>
           </details>
         </div>
@@ -86,7 +86,7 @@
           <button id="freegg-refresh-balances" class="balance-refresh" type="button" hidden>刷新余额</button>
           <details class="account-editor" id="freegg-add-form">
             <summary>添加账号</summary>
-            <div class="account-add"><label class="visually-hidden" for="freegg-account-name">FreeGG 账号名称</label><input id="freegg-account-name" type="text" maxlength="48" placeholder="账号名称" autocomplete="off"><button id="freegg-add-account" type="button">添加账号</button></div>
+            <div class="account-add"><label class="visually-hidden" for="freegg-account-name">FreeGG 账号备注（可选）</label><input id="freegg-account-name" type="text" maxlength="48" placeholder="备注（可选，自动读取网站账号）" autocomplete="off"><button id="freegg-add-account" type="button">添加账号</button></div>
             <p class="account-help">先登录 FreeGG 并将页面切到前台。如弹出安全验证，完成后重新打开助手查看账号和余额；切换登录可继续添加。</p>
           </details>
         </div>
@@ -100,7 +100,7 @@
           <h2><span id="omniai-status-dot" class="status-dot" aria-hidden="true"></span><a id="omniai-status-label" href="https://sub.omniai.cc/checkin/" target="_blank" rel="noopener noreferrer">OmniAI</a></h2>
           <details class="account-editor" id="omniai-add-form">
             <summary>添加账号</summary>
-            <div class="account-add"><label class="visually-hidden" for="omniai-account-name">OmniAI 账号名称</label><input id="omniai-account-name" type="text" maxlength="48" placeholder="账号名称" autocomplete="off"><button id="omniai-add-account" type="button">添加账号</button></div>
+            <div class="account-add"><label class="visually-hidden" for="omniai-account-name">OmniAI 账号备注（可选）</label><input id="omniai-account-name" type="text" maxlength="48" placeholder="备注（可选，自动读取网站账号）" autocomplete="off"><button id="omniai-add-account" type="button">添加账号</button></div>
             <p class="account-help">先在 OmniAI 登录，并将该页面切到前台。切换登录后可继续添加。</p>
           </details>
         </div>
@@ -115,13 +115,28 @@
           <button id="qingxiang-refresh-balances" class="balance-refresh" type="button" hidden>刷新余额</button>
           <details class="account-editor" id="qingxiang-add-form">
             <summary>添加账号</summary>
-            <div class="account-add"><label class="visually-hidden" for="qingxiang-account-name">轻享站账号名称</label><input id="qingxiang-account-name" type="text" maxlength="48" placeholder="账号名称" autocomplete="off"><button id="qingxiang-add-account" type="button">添加账号</button></div>
+            <div class="account-add"><label class="visually-hidden" for="qingxiang-account-name">轻享站账号备注（可选）</label><input id="qingxiang-account-name" type="text" maxlength="48" placeholder="备注（可选，自动读取网站账号）" autocomplete="off"><button id="qingxiang-add-account" type="button">添加账号</button></div>
             <p class="account-help">先在轻享站登录，并将该页面切到前台。切换登录后可继续添加。</p>
           </details>
         </div>
         <p class="site-message" id="qingxiang-status-message">正在读取轻享站状态…</p>
         <div class="meta" id="qingxiang-last-checkin" hidden></div>
         <div id="qingxiang-accounts" class="account-list" aria-live="polite"></div>
+      </section>
+
+      <section class="site" data-account-site="apifuli" aria-labelledby="apifuli-status-label">
+        <div class="site-header">
+          <h2><span id="apifuli-status-dot" class="status-dot" aria-hidden="true"></span><a id="apifuli-status-label" href="https://apifuli.com/checkin" target="_blank" rel="noopener noreferrer">AI福利站</a></h2>
+          <button id="apifuli-refresh-balances" class="balance-refresh" type="button" hidden>刷新余额</button>
+          <details class="account-editor" id="apifuli-add-form">
+            <summary>添加账号</summary>
+            <div class="account-add"><label class="visually-hidden" for="apifuli-account-name">AI福利站账号备注（可选）</label><input id="apifuli-account-name" type="text" maxlength="48" placeholder="备注（可选，自动读取网站账号）" autocomplete="off"><button id="apifuli-add-account" type="button">添加账号</button></div>
+            <p class="account-help">先在 AI福利站登录，保持该页在前台，再添加账号。</p>
+          </details>
+        </div>
+        <p class="site-message" id="apifuli-status-message">正在读取 AI福利站状态…</p>
+        <div class="meta" id="apifuli-last-checkin" hidden></div>
+        <div id="apifuli-accounts" class="account-list" aria-live="polite"></div>
       </section>
     </div>
 
@@ -137,6 +152,7 @@
         <div class="schedule-row"><label for="freeggEnabled">FreeGG</label><input id="freeggTime" type="time" required aria-label="FreeGG 执行时间（北京时间）"><input id="freeggEnabled" type="checkbox" role="switch"></div>
         <div class="schedule-row"><label for="omniaiEnabled">OmniAI</label><input id="omniaiTime" type="time" required aria-label="OmniAI 执行时间（北京时间）"><input id="omniaiEnabled" type="checkbox" role="switch"></div>
         <div class="schedule-row"><label for="qingxiangEnabled">轻享站</label><input id="qingxiangTime" type="time" required aria-label="轻享站执行时间（北京时间）"><input id="qingxiangEnabled" type="checkbox" role="switch"></div>
+        <div class="schedule-row"><label for="apifuliEnabled">AI福利站</label><input id="apifuliTime" type="time" required aria-label="AI福利站执行时间（北京时间）"><input id="apifuliEnabled" type="checkbox" role="switch"></div>
         <label class="zone-row" for="time-zone">Agent Router 时区<select id="time-zone"><option value="Asia/Shanghai">北京时间 UTC+8</option><option value="UTC">UTC</option></select></label>
         <p class="settings-help">其余站点使用北京时间；ChatflowsAI 从 12:00 起。按站点顺序逐个处理已添加账号，FreeGG 多账号任务刷新余额。定时执行需 Edge 保持运行，离线错过后会补执行。</p>
         <label class="check-row"><input id="auto-close" type="checkbox"><span>完成后关闭任务标签页</span></label>

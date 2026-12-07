@@ -1,7 +1,7 @@
 (() => {
   const sites = {
     "https://apikey.casa": "apikey", "https://ai.chatflowsai.com": "chatflows",
-    "https://xingchiapi.com": "xingchi", "https://sub.omniai.cc": "omniai", "https://gogo.aiqingxiang.xyz": "qingxiang"
+    "https://xingchiapi.com": "xingchi", "https://sub.omniai.cc": "omniai", "https://gogo.aiqingxiang.xyz": "qingxiang", "https://apifuli.com": "apifuli"
   };
   const site = sites[location.origin];
   if (!site || window.top !== window) return;

@@ -7,8 +7,9 @@ export async function createProtocolAccountWorker(context, options = {}) {
   const event = name => ({ addListener(listener) { listeners[name] = listener; } });
   const stored = {
     settings: { enabled: false, apikeyEnabled: false, chatflowsEnabled: false, xingchiEnabled: false,
-      freeggEnabled: false, omniaiEnabled: false, qingxiangEnabled: false, notify: false, autoClose: false, ...options.settings },
-    state: { qingxiangLastSuccessDay: clock(Date.now(), "Asia/Shanghai").day, ...options.state },
+      freeggEnabled: false, omniaiEnabled: false, qingxiangEnabled: false, apifuliEnabled: false, notify: false, autoClose: false, ...options.settings },
+    state: { qingxiangLastSuccessDay: clock(Date.now(), "Asia/Shanghai").day,
+      apifuliLastSuccessDay: clock(Date.now(), "Asia/Shanghai").day, ...options.state },
     accounts: options.accounts ?? [], accountStates: options.accountStates ?? {}, logs: []
   };
   const tabs = options.tabs ?? [{ id: 20, url: "https://sub.omniai.cc/checkin/", active: true, status: "complete" }];
@@ -64,7 +65,7 @@ export async function createProtocolAccountWorker(context, options = {}) {
     if (previousFetch === undefined) delete globalThis.fetch;
     else globalThis.fetch = previousFetch;
   });
-  await import(`../../background.js?protocol-account-test=${++index}`);
+  await import(options.moduleUrl || `../../background.js?protocol-account-test=${++index}`);
   const popup = { id: "test", url: "chrome-extension://test/popup.html" };
   const send = (message, sender = popup) => new Promise(resolve => listeners.message(message, sender, resolve));
   return { stored, listeners, tabs, sentMessages, requests, created, removed, injected, alarms, popup, send,

@@ -46,15 +46,18 @@ a, summary, button, input, select { outline-offset: 3px; }
 .account-records > summary { color: var(--muted); font-size: 12px; line-height: 1.6; }
 .account-list:empty { display: none; }
 .account-list { margin-top: 4px; }
-.account-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 2px 10px; align-items: center; padding: 7px 0 2px; }
+.account-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; align-items: center; padding: 7px 0 2px; }
 .account-row + .account-row { margin-top: 5px; padding-top: 8px; border-top: 1px solid var(--line); }
-.account-row-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; line-height: 1.5; }
-.account-row-balance, .account-row-result { grid-column: 1 / -1; min-width: 0; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.account-row-name { grid-column: 1; grid-row: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; line-height: 1.5; }
+.account-row-run { grid-column: 2; grid-row: 1; padding: 4px 9px; color: var(--accent); font-size: 12px; white-space: nowrap; }
+.account-row-run:disabled { cursor: default; }
+.account-row-balance, .account-row-result, .account-row-note { grid-column: 1 / -1; min-width: 0; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .account-row-balance { color: inherit; font-variant-numeric: tabular-nums; }
-.account-row-result { color: var(--muted); }
-.account-row-remove, .account-row-login { grid-row: 1; padding: 2px 0; border: 0; background: transparent; font-size: 12px; white-space: nowrap; }
-.account-row-remove { grid-column: 3; color: var(--muted); }
-.account-row-login { grid-column: 2; color: var(--accent); }
+.account-row-result, .account-row-note { color: var(--muted); }
+.account-row-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 12px; }
+.account-row-remove, .account-row-login { padding: 2px 0; border: 0; background: transparent; font-size: 12px; white-space: nowrap; }
+.account-row-remove { color: var(--muted); }
+.account-row-login { color: var(--accent); }
 .account-editor { margin-left: auto; }
 .account-editor[open] { flex-basis: 100%; margin-left: 0; }
 .account-editor[open] > summary { margin-bottom: 6px; }
