@@ -1,5 +1,5 @@
 import {
-  SITE, CANONICAL, APIKEY_SITE, CHATFLOWS_SITE, XINGCHI_SITE, XINGCHI_API, FREEGG_SITE, OMNIAI_SITE, QINGXIANG_SITE, APIFULI_SITE, CALLBACK_RULE_ID, AGENTROUTER_QUOTA_PER_UNIT, DEFAULT_SETTINGS, RETRY_DELAY, ATTENTION_DELAY,
+  SITE, CANONICAL, APIKEY_SITE, CHATFLOWS_SITE, XINGCHI_SITE, XINGCHI_API, FREEGG_SITE, OMNIAI_SITE, QINGXIANG_SITE, APIFULI_SITE, OPENMINDS_SITE, CALLBACK_RULE_ID, AGENTROUTER_QUOTA_PER_UNIT, DEFAULT_SETTINGS, RETRY_DELAY, ATTENTION_DELAY,
   RUN_TIMEOUT, clock, validateSettings, nextScheduledAt, automaticRunDue, dailyTaskDue,
   pendingTaskSequence, nextDueTask, shouldContinueSequence, agentrouterBalanceNeedsRetry,
   callbackRule, validateAuthorization, loginResult, resultForTask, formatBalance, safeName
@@ -14,6 +14,7 @@ const FREEGG_INTERRUPTED = { status: "interrupted", message: "FreeGG 上次概�
 const OMNIAI_INTERRUPTED = { status: "interrupted", message: "OmniAI 上次签到尚未确认，将按每日重试限制稍后重试" };
 const QINGXIANG_INTERRUPTED = { status: "interrupted", message: "轻享站上次签到尚未确认，将按每日重试限制稍后重试" };
 const APIFULI_INTERRUPTED = { status: "interrupted", message: "AI福利站上次签到尚未确认，将按每日重试限制稍后重试" };
+const OPENMINDS_INTERRUPTED = { status: "interrupted", message: "OpenMinds 上次签到尚未确认，将按每日重试限制稍后重试" };
 let queue = Promise.resolve();
 const protocolControllers = new Map();
 const refreshingBalanceSites = new Set();
@@ -75,7 +76,7 @@ async function schedule() {
   }
   await chrome.alarms.clear(ALARMS.daily);
   await chrome.alarms.clear(ALARMS.retry);
-  if (!settings.enabled && !settings.apikeyEnabled && !settings.chatflowsEnabled && !settings.xingchiEnabled && !settings.freeggEnabled && !settings.omniaiEnabled && !settings.qingxiangEnabled && !settings.apifuliEnabled) return;
+  if (!settings.enabled && !settings.apikeyEnabled && !settings.chatflowsEnabled && !settings.xingchiEnabled && !settings.freeggEnabled && !settings.omniaiEnabled && !settings.qingxiangEnabled && !settings.apifuliEnabled && !settings.openmindsEnabled) return;
   const nextAgentrouter = settings.enabled ? nextScheduledAt(settings) : Infinity;
   const nextApikey = settings.apikeyEnabled
     ? nextScheduledAt({ time: settings.apikeyTime, timeZone: "Asia/Shanghai" }) : Infinity;
@@ -91,7 +92,9 @@ async function schedule() {
     ? nextScheduledAt({ time: settings.qingxiangTime, timeZone: "Asia/Shanghai" }) : Infinity;
   const nextApifuli = settings.apifuliEnabled
     ? nextScheduledAt({ time: settings.apifuliTime, timeZone: "Asia/Shanghai" }) : Infinity;
-  const nextAt = Math.min(nextAgentrouter, nextApikey, nextChatflows, nextXingchi, nextFreegg, nextOmniai, nextQingxiang, nextApifuli);
+  const nextOpenminds = settings.openmindsEnabled
+    ? nextScheduledAt({ time: settings.openmindsTime, timeZone: "Asia/Shanghai" }) : Infinity;
+  const nextAt = Math.min(nextAgentrouter, nextApikey, nextChatflows, nextXingchi, nextFreegg, nextOmniai, nextQingxiang, nextApifuli, nextOpenminds);
   if (Number.isFinite(nextAt)) await chrome.alarms.create(ALARMS.daily, { when: nextAt });
   const retryAt = Math.min(
     settings.enabled && state.retryAt > Date.now() ? state.retryAt : Infinity,
@@ -102,6 +105,7 @@ async function schedule() {
     settings.omniaiEnabled && state.omniaiRetryAt > Date.now() ? state.omniaiRetryAt : Infinity,
     settings.qingxiangEnabled && state.qingxiangRetryAt > Date.now() ? state.qingxiangRetryAt : Infinity,
     settings.apifuliEnabled && state.apifuliRetryAt > Date.now() ? state.apifuliRetryAt : Infinity,
+    settings.openmindsEnabled && state.openmindsRetryAt > Date.now() ? state.openmindsRetryAt : Infinity,
     ...accounts.map(account => {
       const accountState = accountStates[account.id] || {};
       const enabled = account.site === "apikey" ? settings.apikeyEnabled
@@ -109,7 +113,8 @@ async function schedule() {
           : account.site === "xingchi" ? settings.xingchiEnabled
             : account.site === "freegg" ? settings.freeggEnabled
               : account.site === "qingxiang" ? settings.qingxiangEnabled
-                : account.site === "apifuli" ? settings.apifuliEnabled : settings.omniaiEnabled;
+                : account.site === "apifuli" ? settings.apifuliEnabled
+                  : account.site === "openminds" ? settings.openmindsEnabled : settings.omniaiEnabled;
       return enabled && accountState.retryAt > Date.now() ? accountState.retryAt : Infinity;
     })
   );
@@ -184,7 +189,7 @@ async function finish(result, payload = {}) {
     }
   } else if (run.task !== "agentrouter") {
     const prefix = run.task;
-    state[`${prefix}LastResult`] = ["freegg", "omniai", "qingxiang", "apifuli"].includes(run.task) ? { ...result, at: now }
+    state[`${prefix}LastResult`] = ["freegg", "omniai", "qingxiang", "apifuli", "openminds"].includes(run.task) ? { ...result, at: now }
       : { ...result, at: now, userId: result.userId ?? null };
     if (run.task === "freegg" ? result.status === "page_refreshed" : ["rewarded", "already_checked_in"].includes(result.status)) {
       state[`${prefix}LastSuccessDay`] = day;
@@ -204,7 +209,7 @@ async function finish(result, payload = {}) {
       const interruptedToday = result.status === "interrupted" && Number.isFinite(run.startedAt) && clock(run.startedAt, taskTimeZone).day === day;
       state[`${prefix}RetryAt`] = result.status === "error" || interruptedToday ? now + RETRY_DELAY : null;
       if (["needs_attention", "needs_login", "cancelled"].includes(result.status) ||
-          (["omniai", "qingxiang", "apifuli"].includes(run.task) && result.status === "unavailable")) state[`${prefix}BlockedDay`] = day;
+          (["omniai", "qingxiang", "apifuli", "openminds"].includes(run.task) && result.status === "unavailable")) state[`${prefix}BlockedDay`] = day;
     }
     if (run.task !== "xingchi" && run.task !== "freegg" && typeof result.balance === "number" && Number.isFinite(result.balance)) {
       state[`${prefix}Balance`] = {
@@ -286,7 +291,8 @@ async function attention() {
   await saveState(state);
   await badge("!", "#b77714");
   const task = state.run.task;
-  const message = task === "apifuli" ? "AI福利站签到尚未完成，请在任务页面登录或检查签到状态"
+  const message = task === "openminds" ? "OpenMinds 领取尚未完成，请在任务页面登录或检查领取状态"
+    : task === "apifuli" ? "AI福利站签到尚未完成，请在任务页面登录或检查签到状态"
     : task === "qingxiang" ? "轻享站签到尚未完成，请在任务页面登录或检查签到状态"
     : task === "omniai" ? "OmniAI 签到尚未完成，请在任务页面登录或检查签到状态"
     : task === "apikey"
@@ -581,16 +587,49 @@ async function startApifuliTask(manual) {
   }
 }
 
+async function startOpenmindsTask(manual) {
+  const { settings, state } = await data();
+  if (state.run) return { started: false, message: "已有每日任务正在运行" };
+  const now = Date.now();
+  const day = clock(now, "Asia/Shanghai").day;
+  if (state.openmindsLastSuccessDay === day) return { started: false, message: "OpenMinds 今天已领取，跳过本次签到" };
+  if (!manual && !dailyTaskDue(settings, state, "openminds", now)) return { started: false };
+  if (state.openmindsAttemptDay !== day) { state.openmindsAttemptDay = day; state.openmindsAutomaticAttempts = 0; }
+  if (!manual) state.openmindsAutomaticAttempts = (state.openmindsAutomaticAttempts || 0) + 1;
+  state.openmindsRetryAt = null;
+  state.openmindsBlockedDay = null;
+  state.pendingTabId = null;
+  state.run = { id: crypto.randomUUID(), tabId: null, startedAt: now, stage: "openminds", task: "openminds", manual, automatic: !manual, timeoutSet: false };
+  await saveState(state);
+  await clearRunResources();
+  await badge("…", "#3566df");
+  await log("openminds_running", `${manual ? "手动" : "定时"}开始 OpenMinds 每日领取`);
+  try {
+    const tab = await chrome.tabs.create({ url: `${OPENMINDS_SITE}/custom/claim`, active: manual });
+    state.run.tabId = tab.id;
+    state.run.timeoutSet = true;
+    await saveState(state);
+    await chrome.alarms.create(ALARMS.attention, { when: now + ATTENTION_DELAY });
+    await chrome.alarms.create(ALARMS.timeout, { when: now + RUN_TIMEOUT });
+    return { started: true };
+  } catch {
+    await finish({ status: "error", message: "无法打开 OpenMinds 领取页面，请稍后重试" });
+    return { started: false, message: "无法打开 OpenMinds 领取页面" };
+  }
+}
+
 function protocolSiteOrigin(site) {
   return site === "apikey" ? APIKEY_SITE
     : site === "chatflows" ? CHATFLOWS_SITE
       : site === "xingchi" ? XINGCHI_SITE : site === "freegg" ? FREEGG_SITE
-        : site === "omniai" ? OMNIAI_SITE : site === "qingxiang" ? QINGXIANG_SITE : site === "apifuli" ? APIFULI_SITE : null;
+        : site === "omniai" ? OMNIAI_SITE : site === "qingxiang" ? QINGXIANG_SITE : site === "apifuli" ? APIFULI_SITE
+          : site === "openminds" ? OPENMINDS_SITE : null;
 }
 
 function protocolSiteName(site) {
   return site === "apikey" ? "apikey.casa" : site === "chatflows" ? "ChatflowsAI"
-    : site === "xingchi" ? "星驰 API" : site === "freegg" ? "FreeGG" : site === "qingxiang" ? "轻享站" : site === "apifuli" ? "AI福利站" : "OmniAI";
+    : site === "xingchi" ? "星驰 API" : site === "freegg" ? "FreeGG" : site === "qingxiang" ? "轻享站" : site === "apifuli" ? "AI福利站"
+      : site === "openminds" ? "OpenMinds" : "OmniAI";
 }
 
 function accountDisplayName(message) {
@@ -1087,7 +1126,7 @@ function isTaskSender(sender, run) {
       : run.task === "xingchi" ? [XINGCHI_SITE, XINGCHI_API]
         : run.task === "freegg" ? [FREEGG_SITE]
           : run.task === "omniai" ? [OMNIAI_SITE] : run.task === "qingxiang" ? [QINGXIANG_SITE]
-            : run.task === "apifuli" ? [APIFULI_SITE] : [SITE];
+            : run.task === "apifuli" ? [APIFULI_SITE] : run.task === "openminds" ? [OPENMINDS_SITE] : [SITE];
   try { return expectedOrigins.includes(new URL(sender.url).origin); } catch { return false; }
 }
 
@@ -1132,6 +1171,8 @@ async function startSequenceNext() {
         state.qingxiangLastSuccessDay === clock(Date.now(), "Asia/Shanghai").day)) continue;
     if (!accountId && task === "apifuli" && ((!sequence.manual && !settings.apifuliEnabled) ||
         state.apifuliLastSuccessDay === clock(Date.now(), "Asia/Shanghai").day)) continue;
+    if (!accountId && task === "openminds" && ((!sequence.manual && !settings.openmindsEnabled) ||
+        state.openmindsLastSuccessDay === clock(Date.now(), "Asia/Shanghai").day)) continue;
     if (accountId && !sequence.manual && !dailyTaskDue(settings,
       protocolDueState(accountStates[accountId] || {}, task), task)) continue;
     state.sequence = {
@@ -1151,6 +1192,7 @@ async function startSequenceNext() {
     if (task === "omniai") return startOmniaiTask(sequence.manual);
     if (task === "qingxiang") return startQingxiangTask(sequence.manual);
     if (task === "apifuli") return startApifuliTask(sequence.manual);
+    if (task === "openminds") return startOpenmindsTask(sequence.manual);
   }
   state.sequence = null;
   await saveState(state);
@@ -1189,6 +1231,7 @@ async function processDueTasks() {
   else if (task === "omniai") await startOmniaiTask(false);
   else if (task === "qingxiang") await startQingxiangTask(false);
   else if (task === "apifuli") await startApifuliTask(false);
+  else if (task === "openminds") await startOpenmindsTask(false);
 }
 
 async function processSequenceNext() {
@@ -1240,6 +1283,7 @@ async function recover() {
         : state.run.task === "omniai" ? OMNIAI_INTERRUPTED
           : state.run.task === "qingxiang" ? QINGXIANG_INTERRUPTED
             : state.run.task === "apifuli" ? APIFULI_INTERRUPTED
+              : state.run.task === "openminds" ? OPENMINDS_INTERRUPTED
           : { status: "needs_attention", message: "上次登录未完成，请手动重试；尚未确认领取积分" });
     return;
   }
@@ -1282,7 +1326,8 @@ async function handleMessage(message, sender) {
         result.settings.freeggEnabled ? nextScheduledAt({ time: result.settings.freeggTime, timeZone: "Asia/Shanghai" }) : Infinity,
         result.settings.omniaiEnabled ? nextScheduledAt({ time: result.settings.omniaiTime, timeZone: "Asia/Shanghai" }) : Infinity,
         result.settings.qingxiangEnabled ? nextScheduledAt({ time: result.settings.qingxiangTime, timeZone: "Asia/Shanghai" }) : Infinity,
-        result.settings.apifuliEnabled ? nextScheduledAt({ time: result.settings.apifuliTime, timeZone: "Asia/Shanghai" }) : Infinity
+        result.settings.apifuliEnabled ? nextScheduledAt({ time: result.settings.apifuliTime, timeZone: "Asia/Shanghai" }) : Infinity,
+        result.settings.openmindsEnabled ? nextScheduledAt({ time: result.settings.openmindsTime, timeZone: "Asia/Shanghai" }) : Infinity
       ];
       const next = Math.min(...nextAt);
       const accountStates = Object.fromEntries(Object.entries(result.accountStates).map(([id, value]) => [id, structuredClone(value)]));
@@ -1371,6 +1416,24 @@ async function handleMessage(message, sender) {
     if (contextRequest) return { runId: state.run.id, deadline: state.run.startedAt + RUN_TIMEOUT };
     if (message.type !== "APIFULI_TASK_RESULT" || message.runId !== state.run.id) return {};
     await finish(resultForTask("apifuli", message.result));
+    return { ok: true };
+  }
+  if (state.run.task === "openminds") {
+    if (Date.now() >= state.run.startedAt + RUN_TIMEOUT) return {};
+    const contextRequest = message.type === "OPENMINDS_TASK_CONTEXT";
+    const taskUrl = value => {
+      try {
+        const url = new URL(value);
+        return url.origin === OPENMINDS_SITE && (/^\/(?:custom\/claim|claim)\/?$/.test(url.pathname) || (contextRequest && /^\/login\/?$/.test(url.pathname)));
+      } catch { return false; }
+    };
+    if (!taskUrl(sender.url)) return {};
+    let tab;
+    try { tab = await chrome.tabs.get(state.run.tabId); } catch { return {}; }
+    if (!taskUrl(tab.url) || tab.pendingUrl) return {};
+    if (contextRequest) return { runId: state.run.id, deadline: state.run.startedAt + RUN_TIMEOUT };
+    if (message.type !== "OPENMINDS_TASK_RESULT" || message.runId !== state.run.id) return {};
+    await finish(resultForTask("openminds", message.result));
     return { ok: true };
   }
   if (state.run.task === "omniai") {
@@ -1484,6 +1547,7 @@ chrome.alarms.onAlarm.addListener(alarm => {
       if (state.run.task === "omniai") return finish(resultForTask("omniai", { status: "needs_attention" }));
       if (state.run.task === "qingxiang") return finish(resultForTask("qingxiang", { status: "needs_attention" }));
       if (state.run.task === "apifuli") return finish(resultForTask("apifuli", { status: "needs_attention" }));
+      if (state.run.task === "openminds") return finish(resultForTask("openminds", { status: "needs_attention" }));
       const message = state.run?.task === "apikey"
         ? "apikey.casa 等待签到页面响应超时；尚未确认奖励，请打开任务页面检查后重试"
         : state.run?.task === "chatflows"
@@ -1510,6 +1574,7 @@ chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
       if (state.run.task === "omniai" && removeInfo.isWindowClosing) return finish(OMNIAI_INTERRUPTED);
       if (state.run.task === "qingxiang" && removeInfo.isWindowClosing) return finish(QINGXIANG_INTERRUPTED);
       if (state.run.task === "apifuli" && removeInfo.isWindowClosing) return finish(APIFULI_INTERRUPTED);
+      if (state.run.task === "openminds" && removeInfo.isWindowClosing) return finish(OPENMINDS_INTERRUPTED);
       const message = state.run.task === "apikey"
         ? "apikey.casa 任务页面已关闭，尚未确认签到；可点击“立即执行”重试"
         : state.run.task === "chatflows"
@@ -1518,6 +1583,8 @@ chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
             ? "星驰 API 任务页面已关闭，尚未确认签到；可点击“立即执行”重试"
           : state.run.task === "freegg"
             ? "FreeGG 任务页面已关闭，尚未确认概览页刷新；可点击“立即执行”重试"
+          : state.run.task === "openminds"
+            ? "OpenMinds 任务页面已关闭，尚未确认领取；可点击“立即执行”重试"
           : state.run.task === "apifuli"
             ? "AI福利站任务页面已关闭，尚未确认签到；可点击“立即执行”重试"
           : state.run.task === "qingxiang"

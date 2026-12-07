@@ -16,7 +16,7 @@ test("Chrome manifest is MV3 with only the target site host permissions", () => 
   assert.equal(manifest.manifest_version, 3);
   assert.deepEqual([...manifest.host_permissions].sort(), [
     "https://agentrouter.org/*", "https://ai.chatflowsai.com/*", "https://api.xingchiapi.com/*", "https://apifuli.com/*", "https://apikey.casa/*",
-    "https://freegg.app/*", "https://gogo.aiqingxiang.xyz/*", "https://ps.air-outer.com/*", "https://sub.omniai.cc/*", "https://xingchiapi.com/*"
+    "https://freegg.app/*", "https://gogo.aiqingxiang.xyz/*", "https://openminds.one/*", "https://ps.air-outer.com/*", "https://sub.omniai.cc/*", "https://xingchiapi.com/*"
   ]);
   assert.ok(manifest.permissions.includes("declarativeNetRequestWithHostAccess"));
   assert.equal("cookies" in manifest.permissions, false);
@@ -27,7 +27,7 @@ test("Chrome manifest is MV3 with only the target site host permissions", () => 
 test("page observation and extension bridge only run on the intended site", () => {
   assert.deepEqual(manifest.content_scripts.map(script => script.matches), [
     ["https://ps.air-outer.com/*"], ["https://ps.air-outer.com/*"], ["https://apikey.casa/*"],
-    ["https://ai.chatflowsai.com/*"], ["https://xingchiapi.com/*"], ["https://freegg.app/*"], ["https://sub.omniai.cc/*"], ["https://gogo.aiqingxiang.xyz/*"], ["https://apifuli.com/*"]
+    ["https://ai.chatflowsai.com/*"], ["https://xingchiapi.com/*"], ["https://freegg.app/*"], ["https://sub.omniai.cc/*"], ["https://gogo.aiqingxiang.xyz/*"], ["https://apifuli.com/*"], ["https://openminds.one/*"]
   ]);
   assert.equal(manifest.content_scripts[0].world, "MAIN");
   assert.equal(manifest.content_scripts[2].js[0], "apikey-bridge.js");

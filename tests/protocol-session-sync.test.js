@@ -61,3 +61,18 @@ test("APIFuli page session rotation is attributed only to its own saved accounts
   assert.equal(page.messages[1].site, "apifuli");
   assert.equal(load({ url: "http://apifuli.com/checkin" }).messages.length, 0);
 });
+
+test("OpenMinds session rotation stays on its top-level origin and preserves account identity", () => {
+  const page = load({ url: "https://openminds.one/custom/claim" });
+  assert.equal(page.messages.length, 1);
+  assert.equal(page.messages[0].site, "openminds");
+  assert.equal(page.messages[0].externalId, "17");
+  page.storage.set("refresh_token", "openminds-rotated-refresh-fixture".repeat(2));
+  page.events.get("pagehide")();
+  assert.equal(page.messages.length, 2);
+  assert.equal(page.messages[1].site, "openminds");
+  assert.equal(page.messages[1].externalId, "17");
+  assert.equal(page.messages[1].refreshToken, "openminds-rotated-refresh-fixture".repeat(2));
+  assert.equal(load({ url: "https://openminds.one/custom/claim", topFrame: false }).messages.length, 0);
+  assert.equal(load({ url: "http://openminds.one/custom/claim" }).messages.length, 0);
+});

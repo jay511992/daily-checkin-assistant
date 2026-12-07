@@ -8,10 +8,11 @@ export async function createOmniaiWorker(context, options = {}) {
   const stored = {
     settings: {
       enabled: false, apikeyEnabled: false, chatflowsEnabled: false, xingchiEnabled: false,
-      freeggEnabled: false, omniaiEnabled: true, qingxiangEnabled: false, apifuliEnabled: false, notify: false, autoClose: false,
+      freeggEnabled: false, omniaiEnabled: true, qingxiangEnabled: false, apifuliEnabled: false, openmindsEnabled: false, notify: false, autoClose: false,
       ...options.settings
     },
-    state: { qingxiangLastSuccessDay: clock(Date.now(), "Asia/Shanghai").day, apifuliLastSuccessDay: clock(Date.now(), "Asia/Shanghai").day, ...options.state },
+    state: { qingxiangLastSuccessDay: clock(Date.now(), "Asia/Shanghai").day, apifuliLastSuccessDay: clock(Date.now(), "Asia/Shanghai").day,
+      openmindsLastSuccessDay: clock(Date.now(), "Asia/Shanghai").day, ...options.state },
     logs: []
   };
   const tabs = new Map();

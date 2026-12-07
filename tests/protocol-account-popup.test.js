@@ -60,7 +60,7 @@ async function loadPopup(context, snapshot) {
   } };
 }
 
-const sites = ["apikey", "chatflows", "xingchi", "freegg", "omniai", "qingxiang", "apifuli"];
+const sites = ["apikey", "chatflows", "xingchi", "freegg", "omniai", "qingxiang", "apifuli", "openminds"];
 const accountAction = (row, className) => row.children.flatMap(child => [child, ...child.children]).find(child => child.className === className);
 
 test("all account managers add the current login without manual credential fields", () => {
@@ -158,6 +158,35 @@ test("APIFuli account actions show yuan balances and today's confirmed reward", 
   }
   await element("apifuli-refresh-balances").click();
   assert.ok(requests.some(message => message.type === "REFRESH_ACCOUNT_BALANCES" && message.site === "apifuli"));
+});
+
+test("OpenMinds account actions distinguish confirmed rewards from a full balance", async context => {
+  const { element, requests, renderAccounts } = await loadPopup(context, {
+    settings: {}, state: {}, logs: [], accounts: [], accountStates: {}
+  });
+  await element("openminds-add-account").click();
+  assert.deepEqual(requests.find(message => message.type === "ADD_ACCOUNT"), { type: "ADD_ACCOUNT", site: "openminds", name: "" });
+  const account = { id: "open-a", site: "openminds", name: "OpenMinds A", identityLabel: "open-user" };
+  const now = Date.now();
+  await renderAccounts([account], { "open-a": {
+    balance: { value: 720.19, at: now }, lastSuccessDay: clock(now, "Asia/Shanghai").day,
+    lastResult: { status: "already_checked_in", amount: 8.66, at: now }
+  } });
+  let row = element("openminds-accounts").children[0];
+  assert.match(accountAction(row, "account-row-balance").textContent, /余额 \$720\.19/);
+  assert.match(accountAction(row, "account-row-result").textContent, /今日已签到.*奖励 \$8\.66/);
+  assert.equal(accountAction(row, "account-row-run").disabled, true);
+  await renderAccounts([account], { "open-a": {
+    balance: { value: 720.19, at: now },
+    lastResult: { status: "unavailable", reason: "balance_full", at: now }
+  } });
+  row = element("openminds-accounts").children[0];
+  assert.match(accountAction(row, "account-row-result").textContent, /余额已满，暂无可领取额度/);
+  assert.doesNotMatch(accountAction(row, "account-row-result").textContent, /已签到|奖励/);
+  await accountAction(row, "account-row-run").click();
+  assert.deepEqual(requests.find(message => message.type === "RUN_ACCOUNT_NOW"), { type: "RUN_ACCOUNT_NOW", accountId: "open-a" });
+  await element("openminds-refresh-balances").click();
+  assert.ok(requests.some(message => message.type === "REFRESH_ACCOUNT_BALANCES" && message.site === "openminds"));
 });
 
 test("account balance remains visible separately from a failed check-in", async context => {

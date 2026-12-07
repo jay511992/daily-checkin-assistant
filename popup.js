@@ -7,11 +7,11 @@ let dirty = false;
 let dailyStatusTimer;
 const BEIJING_TIME_ZONE = "Asia/Shanghai";
 const taskNames = {
-  agentrouter: "Agent Router", apikey: "apikey.casa", chatflows: "ChatflowsAI", xingchi: "星驰 API", freegg: "FreeGG", omniai: "OmniAI", qingxiang: "轻享站", apifuli: "AI福利站"
+  agentrouter: "Agent Router", apikey: "apikey.casa", chatflows: "ChatflowsAI", xingchi: "星驰 API", freegg: "FreeGG", omniai: "OmniAI", qingxiang: "轻享站", apifuli: "AI福利站", openminds: "OpenMinds"
 };
-const accountSites = ["apikey", "chatflows", "xingchi", "freegg", "omniai", "qingxiang", "apifuli"];
-const balanceSites = ["apikey", "xingchi", "freegg", "qingxiang", "apifuli"];
-const accountSiteNames = { apikey: "apikey.casa", chatflows: "ChatflowsAI", xingchi: "星驰 API", freegg: "FreeGG", omniai: "OmniAI", qingxiang: "轻享站", apifuli: "AI福利站" };
+const accountSites = ["apikey", "chatflows", "xingchi", "freegg", "omniai", "qingxiang", "apifuli", "openminds"];
+const balanceSites = ["apikey", "xingchi", "freegg", "qingxiang", "apifuli", "openminds"];
+const accountSiteNames = { apikey: "apikey.casa", chatflows: "ChatflowsAI", xingchi: "星驰 API", freegg: "FreeGG", omniai: "OmniAI", qingxiang: "轻享站", apifuli: "AI福利站", openminds: "OpenMinds" };
 const accountStatusLabels = {
   rewarded: "签到成功", already_checked_in: "今日已签到", needs_login: "需要重新登录",
   needs_attention: "需要人工处理", unavailable: "站点暂不可签到", error: "结果未确认", interrupted: "上次签到未确认",
@@ -36,6 +36,8 @@ const qingxiangLabels = { needs_login: "请在轻享站任务页面手动登录�
   unavailable: "轻享站已暂停签到。", error: "轻享站签到结果未确认，请打开任务页面查看。", cancelled: "轻享站任务已停止。" };
 const apifuliLabels = { needs_login: "请在 AI福利站任务页面手动登录。", needs_attention: "请打开 AI福利站任务页面，检查登录或验证。",
   unavailable: "AI福利站已暂停签到。", error: "AI福利站签到结果未确认，请打开任务页面查看。", cancelled: "AI福利站任务已停止。" };
+const openmindsLabels = { needs_login: "请在 OpenMinds 任务页面手动登录。", needs_attention: "请打开 OpenMinds 任务页面，检查登录或验证。",
+  error: "OpenMinds 领取结果未确认，请打开任务页面查看。", cancelled: "OpenMinds 任务已停止。" };
 
 async function request(message) {
   const response = await chrome.runtime.sendMessage(message);
@@ -57,18 +59,19 @@ function accountResultText(account, state, now = Date.now()) {
   const success = ["rewarded", "already_checked_in", "balance_refreshed"].includes(result.status);
   const successDay = state.lastSuccessDay ?? (result.at ? clock(result.at, BEIJING_TIME_ZONE).day : null);
   const confirmedToday = success && successDay === clock(now, BEIJING_TIME_ZONE).day;
-  const label = result.status === "balance_refreshed" && !confirmedToday ? "上次余额已刷新"
+  const label = account.site === "openminds" && result.status === "unavailable" && result.reason === "balance_full" ? "余额已满，暂无可领取额度"
+    : result.status === "balance_refreshed" && !confirmedToday ? "上次余额已刷新"
     : result.status === "already_checked_in" && !confirmedToday ? "上次已签到"
     : result.status === "rewarded" && !confirmedToday ? "上次签到成功"
       : accountStatusLabels[result.status] || "签到结果待确认";
   const parts = [label];
   if (success && !confirmedToday && typeof result.amount === "number") {
     parts.push("上次奖励已过期");
-  } else if ((result.status === "rewarded" || (account.site === "apifuli" && result.status === "already_checked_in")) && typeof result.amount === "number") {
+  } else if ((result.status === "rewarded" || (["apifuli", "openminds"].includes(account.site) && result.status === "already_checked_in")) && typeof result.amount === "number") {
     const amount = account.site === "xingchi" && Number.isInteger(result.amount)
       ? String(result.amount) : result.amount.toFixed(2);
     const reward = account.site === "apifuli" ? formatYuan(result.amount)
-      : account.site === "apikey" || account.site === "omniai" || account.site === "qingxiang"
+      : account.site === "apikey" || account.site === "omniai" || account.site === "qingxiang" || account.site === "openminds"
       ? `$${amount}` : `+${amount} 额度`;
     parts.push(`奖励 ${reward}`);
   }
@@ -258,6 +261,12 @@ function apifuliRunMessage(run) {
     : "正在检查 AI福利站今日签到状态，如未登录请在任务页面登录。";
 }
 
+function openmindsRunMessage(run) {
+  if (run.stage === "protocol") return "正在检查多账号领取状态…";
+  return run.attentionShown ? "请打开 OpenMinds 任务页面，检查登录或验证。"
+    : "正在检查 OpenMinds 今日领取状态，如未登录请在任务页面登录。";
+}
+
 function renderCheckinSite(site, siteName, runMessage, statusLabels, now) {
   const { state } = snapshot;
   const accounts = snapshot.accounts.filter(account => account.site === site);
@@ -306,6 +315,7 @@ function renderDailyStatuses() {
   renderCheckinSite("omniai", "OmniAI", omniaiRunMessage, omniaiLabels, now);
   renderCheckinSite("qingxiang", "轻享站", qingxiangRunMessage, qingxiangLabels, now);
   renderCheckinSite("apifuli", "AI福利站", apifuliRunMessage, apifuliLabels, now);
+  renderCheckinSite("openminds", "OpenMinds", openmindsRunMessage, openmindsLabels, now);
   renderAccounts(now);
   clearTimeout(dailyStatusTimer);
   const midnight = nextScheduledAt({ time: "00:00", timeZone: BEIJING_TIME_ZONE }, now);
@@ -334,6 +344,7 @@ async function render() {
     : state.run?.task === "omniai" ? omniaiRunMessage(state.run)
     : state.run?.task === "qingxiang" ? qingxiangRunMessage(state.run)
     : state.run?.task === "apifuli" ? apifuliRunMessage(state.run)
+    : state.run?.task === "openminds" ? openmindsRunMessage(state.run)
     : state.sequence?.current === "agentrouter" && state.sequence.tasks.length
       ? "先处理 Agent Router，完成后会继续其他网站。当天已成功的站点会跳过。" : running
     ? (state.run.attentionShown ? "打开任务页面，检查 GitHub 登录、授权或网络。完成后会自动记录结果。" : "正在任务标签页完成 GitHub 登录，请稍候。")
@@ -414,9 +425,11 @@ async function render() {
     $("qingxiangTime").value = settings.qingxiangTime;
     $("apifuliEnabled").checked = settings.apifuliEnabled;
     $("apifuliTime").value = settings.apifuliTime;
+    $("openmindsEnabled").checked = settings.openmindsEnabled;
+    $("openmindsTime").value = settings.openmindsTime;
   }
   const scheduleTimeZone = settings.enabled ? settings.timeZone : BEIJING_TIME_ZONE;
-  $("next-run").textContent = settings.enabled || settings.apikeyEnabled || settings.chatflowsEnabled || settings.xingchiEnabled || settings.freeggEnabled || settings.omniaiEnabled || settings.qingxiangEnabled || settings.apifuliEnabled
+  $("next-run").textContent = settings.enabled || settings.apikeyEnabled || settings.chatflowsEnabled || settings.xingchiEnabled || settings.freeggEnabled || settings.omniaiEnabled || settings.qingxiangEnabled || settings.apifuliEnabled || settings.openmindsEnabled
     ? `下次检查 ${dateTime(nextAt, scheduleTimeZone)}（${scheduleTimeZone === "UTC" ? "UTC" : "北京时间"}）`
     : "自动任务已关闭，可随时手动执行。";
   $("logs").replaceChildren();
@@ -462,7 +475,7 @@ async function act(button, work) {
   finally { button.disabled = false; }
 }
 
-for (const id of ["enabled", "time", "time-zone", "auto-close", "notify", "apikey-enabled", "apikey-time", "chatflows-enabled", "chatflows-time", "xingchi-enabled", "xingchi-time", "freeggEnabled", "freeggTime", "omniaiEnabled", "omniaiTime", "qingxiangEnabled", "qingxiangTime", "apifuliEnabled", "apifuliTime"]) {
+for (const id of ["enabled", "time", "time-zone", "auto-close", "notify", "apikey-enabled", "apikey-time", "chatflows-enabled", "chatflows-time", "xingchi-enabled", "xingchi-time", "freeggEnabled", "freeggTime", "omniaiEnabled", "omniaiTime", "qingxiangEnabled", "qingxiangTime", "apifuliEnabled", "apifuliTime", "openmindsEnabled", "openmindsTime"]) {
   $(id).addEventListener("input", () => { dirty = true; $("feedback").textContent = "设置尚未保存"; });
 }
 $("run").addEventListener("click", () => act($("run"), async () => {
@@ -476,7 +489,7 @@ $("open-task").addEventListener("click", () => act($("open-task"), async () => {
 $("cancel").addEventListener("click", () => act($("cancel"), () => request({ type: "CANCEL" })));
 $("save").addEventListener("click", () => act($("save"), async () => {
   if (!$("time").reportValidity() || !$("apikey-time").reportValidity() || !$("chatflows-time").reportValidity()
-    || !$("xingchi-time").reportValidity() || !$("freeggTime").reportValidity() || !$("omniaiTime").reportValidity() || !$("qingxiangTime").reportValidity() || !$("apifuliTime").reportValidity()) return;
+    || !$("xingchi-time").reportValidity() || !$("freeggTime").reportValidity() || !$("omniaiTime").reportValidity() || !$("qingxiangTime").reportValidity() || !$("apifuliTime").reportValidity() || !$("openmindsTime").reportValidity()) return;
   await request({ type: "SAVE_SETTINGS", settings: {
     enabled: $("enabled").checked, time: $("time").value, timeZone: $("time-zone").value,
     autoClose: $("auto-close").checked, notify: $("notify").checked,
@@ -486,7 +499,8 @@ $("save").addEventListener("click", () => act($("save"), async () => {
     freeggEnabled: $("freeggEnabled").checked, freeggTime: $("freeggTime").value,
     omniaiEnabled: $("omniaiEnabled").checked, omniaiTime: $("omniaiTime").value,
     qingxiangEnabled: $("qingxiangEnabled").checked, qingxiangTime: $("qingxiangTime").value,
-    apifuliEnabled: $("apifuliEnabled").checked, apifuliTime: $("apifuliTime").value
+    apifuliEnabled: $("apifuliEnabled").checked, apifuliTime: $("apifuliTime").value,
+    openmindsEnabled: $("openmindsEnabled").checked, openmindsTime: $("openmindsTime").value
   } });
   dirty = false;
   $("feedback").textContent = "设置已保存";
@@ -510,4 +524,5 @@ void render().then(() => {
   $("omniai-status-message").textContent = "暂时无法读取 OmniAI 状态。请重新打开弹窗。";
   $("qingxiang-status-message").textContent = "暂时无法读取轻享站状态。请重新打开弹窗。";
   $("apifuli-status-message").textContent = "暂时无法读取 AI福利站状态。请重新打开弹窗。";
+  $("openminds-status-message").textContent = "暂时无法读取 OpenMinds 状态。请重新打开弹窗。";
 });

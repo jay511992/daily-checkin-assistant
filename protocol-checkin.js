@@ -1,5 +1,5 @@
-export const PROTOCOL_SITES = Object.freeze(["apikey", "chatflows", "xingchi", "freegg", "omniai", "qingxiang", "apifuli"]);
-export const BALANCE_SITES = Object.freeze(["apikey", "xingchi", "freegg", "qingxiang", "apifuli"]);
+export const PROTOCOL_SITES = Object.freeze(["apikey", "chatflows", "xingchi", "freegg", "omniai", "qingxiang", "apifuli", "openminds"]);
+export const BALANCE_SITES = Object.freeze(["apikey", "xingchi", "freegg", "qingxiang", "apifuli", "openminds"]);
 
 const ACCOUNT_API = Object.freeze({
   apikey: { origin: "https://apikey.casa", profile: "/api/v1/auth/me" },
@@ -8,7 +8,8 @@ const ACCOUNT_API = Object.freeze({
   freegg: { origin: "https://freegg.app", profile: "/api/user/self" },
   omniai: { origin: "https://sub.omniai.cc", profile: "/api/checkin/status" },
   qingxiang: { origin: "https://gogo.aiqingxiang.xyz", profile: "/api/v1/check-in/status?timezone=Asia%2FShanghai", balance: "/api/v1/auth/me" },
-  apifuli: { origin: "https://apifuli.com", profile: "/api/v1/redeem/checkin?timezone=Asia%2FShanghai", balance: "/api/v1/auth/me" }
+  apifuli: { origin: "https://apifuli.com", profile: "/api/v1/redeem/checkin?timezone=Asia%2FShanghai", balance: "/api/v1/auth/me" },
+  openminds: { origin: "https://openminds.one", profile: "/claim/api/status", balance: "/api/v1/auth/me" }
 });
 
 const boundedNumber = value => {
@@ -190,6 +191,32 @@ export async function runProtocolCheckin(site, token, fetchImpl = fetch, { expec
   assertToken(site, token);
   try {
     if (site === "freegg") return await readProtocolAccountBalance(site, token, fetchImpl, { expectedExternalId, signal });
+    if (site === "openminds") {
+      const identity = await accountBalanceDetails(site, token, fetchImpl, signal);
+      if (expectedExternalId && identity.externalId !== expectedExternalId) throw new Error("needs_login");
+      const current = await apiRequest(site, token, "/claim/api/status", "GET", fetchImpl, signal);
+      if (typeof current.enabled !== "boolean" || typeof current.claimed_today !== "boolean") throw new Error("invalid_response");
+      if (current.claimed_today) return {
+        ...confirmedResult(site, "already_checked_in", boundedNumber(current.claimed_amount), boundedNumber(current.balance)),
+        externalId: identity.externalId
+      };
+      if (!current.enabled) return { status: "unavailable" };
+      const available = boundedNumber(current.available);
+      if (available === null) throw new Error("invalid_response");
+      if (available < 0.01) return { status: "unavailable", reason: "balance_full", balance: boundedNumber(current.balance) };
+      let conflict = false;
+      try { await apiRequest(site, token, "/claim/api/daily", "POST", fetchImpl, signal); }
+      catch (error) {
+        if (error.message !== "already_checked_in") throw error;
+        conflict = true;
+      }
+      const confirmed = await apiRequest(site, token, "/claim/api/status", "GET", fetchImpl, signal);
+      if (confirmed.claimed_today !== true) throw new Error("invalid_response");
+      return {
+        ...confirmedResult(site, conflict ? "already_checked_in" : "rewarded", boundedNumber(confirmed.claimed_amount), boundedNumber(confirmed.balance)),
+        externalId: identity.externalId
+      };
+    }
     if (site === "apifuli") {
       const identity = await accountBalanceDetails(site, token, fetchImpl, signal);
       if (expectedExternalId && identity.externalId !== expectedExternalId) throw new Error("needs_login");

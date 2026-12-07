@@ -65,7 +65,7 @@ test("OmniAI links to check-in and has labeled time and switch controls", () => 
 
 test("OmniAI settings load, validate, preserve unsaved edits and round-trip", async context => {
   const snapshot = { settings: validateSettings({ enabled: false, apikeyEnabled: false,
-    chatflowsEnabled: false, xingchiEnabled: false, freeggEnabled: false, qingxiangEnabled: false, apifuliEnabled: false }), state: {}, logs: [],
+    chatflowsEnabled: false, xingchiEnabled: false, freeggEnabled: false, qingxiangEnabled: false, apifuliEnabled: false, openmindsEnabled: false }), state: {}, logs: [],
     nextAt: Date.parse("2026-12-01T00:05:00Z") };
   const { element, requests, renderState } = await loadPopup(context, snapshot);
   assert.equal(element("omniaiEnabled").checked, true);
@@ -182,4 +182,25 @@ test("APIFuli yuan rewards roll over at Beijing midnight without reusing yesterd
   assert.match(element("apifuli-last-checkin").textContent, /上次确认奖励 ¥0\.00012345/);
   await renderState({ apifuliLastResult: { status: "already_checked_in", amount: null, at: now + 1000 } });
   assert.doesNotMatch(element("apifuli-last-checkin").textContent, /¥0\.00012345/);
+});
+
+test("OpenMinds schedule saves and tomorrow-again confirmation rolls over without stale rewards", async context => {
+  const now = Date.parse("2026-12-07T15:59:59Z");
+  const snapshot = { settings: validateSettings({}), state: {}, logs: [] };
+  const { element, renderState, advanceToMidnight } = await loadPopup(context, snapshot, now);
+  assert.equal(element("openmindsEnabled")?.checked, true);
+  assert.equal(element("openmindsTime").value, "08:05");
+  element("openmindsTime").value = "10:35";
+  element("openmindsTime").input();
+  await element("save").click();
+  assert.equal(snapshot.settings.openmindsTime, "10:35");
+  await renderState({ openmindsLastResult: { status: "already_checked_in", amount: 8.66, balance: 720.19, at: now } });
+  assert.match(element("openminds-status-message").textContent, /今日已签到/);
+  assert.match(element("openminds-last-checkin").textContent, /\$8\.66.*\$720\.19/);
+  advanceToMidnight();
+  assert.match(element("openminds-last-checkin").textContent, /上次确认奖励/);
+  await renderState({ openmindsLastResult: { status: "already_checked_in", amount: null, at: now + 1000 } });
+  assert.doesNotMatch(element("openminds-last-checkin").textContent, /8\.66/);
+  await renderState({ openmindsLastResult: { status: "unavailable", reason: "balance_full", message: "OpenMinds 余额已满，暂无可领取额度" } });
+  assert.match(element("openminds-status-message").textContent, /余额已满/);
 });

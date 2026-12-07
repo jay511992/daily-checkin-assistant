@@ -138,6 +138,20 @@
         <div class="meta" id="apifuli-last-checkin" hidden></div>
         <div id="apifuli-accounts" class="account-list" aria-live="polite"></div>
       </section>
+      <section class="site" data-account-site="openminds" aria-labelledby="openminds-status-label">
+        <div class="site-header">
+          <h2><span id="openminds-status-dot" class="status-dot" aria-hidden="true"></span><a id="openminds-status-label" href="https://openminds.one/custom/claim" target="_blank" rel="noopener noreferrer">OpenMinds</a></h2>
+          <button id="openminds-refresh-balances" class="balance-refresh" type="button" hidden>刷新余额</button>
+          <details class="account-editor" id="openminds-add-form">
+            <summary>添加账号</summary>
+            <div class="account-add"><label class="visually-hidden" for="openminds-account-name">OpenMinds 账号备注（可选）</label><input id="openminds-account-name" type="text" maxlength="48" placeholder="备注（可选，自动读取网站账号）" autocomplete="off"><button id="openminds-add-account" type="button">添加账号</button></div>
+            <p class="account-help">先在 OpenMinds 登录，保持该页在前台，再添加账号。</p>
+          </details>
+        </div>
+        <p class="site-message" id="openminds-status-message">正在读取 OpenMinds 状态…</p>
+        <div class="meta" id="openminds-last-checkin" hidden></div>
+        <div id="openminds-accounts" class="account-list" aria-live="polite"></div>
+      </section>
     </div>
 
     <p class="next" id="next-run"></p>
@@ -153,6 +167,7 @@
         <div class="schedule-row"><label for="omniaiEnabled">OmniAI</label><input id="omniaiTime" type="time" required aria-label="OmniAI 执行时间（北京时间）"><input id="omniaiEnabled" type="checkbox" role="switch"></div>
         <div class="schedule-row"><label for="qingxiangEnabled">轻享站</label><input id="qingxiangTime" type="time" required aria-label="轻享站执行时间（北京时间）"><input id="qingxiangEnabled" type="checkbox" role="switch"></div>
         <div class="schedule-row"><label for="apifuliEnabled">AI福利站</label><input id="apifuliTime" type="time" required aria-label="AI福利站执行时间（北京时间）"><input id="apifuliEnabled" type="checkbox" role="switch"></div>
+        <div class="schedule-row"><label for="openmindsEnabled">OpenMinds</label><input id="openmindsTime" type="time" required aria-label="OpenMinds 执行时间（北京时间）"><input id="openmindsEnabled" type="checkbox" role="switch"></div>
         <label class="zone-row" for="time-zone">Agent Router 时区<select id="time-zone"><option value="Asia/Shanghai">北京时间 UTC+8</option><option value="UTC">UTC</option></select></label>
         <p class="settings-help">其余站点使用北京时间；ChatflowsAI 从 12:00 起。按站点顺序逐个处理已添加账号，FreeGG 多账号任务刷新余额。定时执行需 Edge 保持运行，离线错过后会补执行。</p>
         <label class="check-row"><input id="auto-close" type="checkbox"><span>完成后关闭任务标签页</span></label>

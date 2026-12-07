@@ -9,7 +9,8 @@ const bridges = [
   { site: "xingchi", file: "xingchi-bridge.js", origin: "https://xingchiapi.com" },
   { site: "omniai", file: "omniai-bridge.js", origin: "https://sub.omniai.cc" },
   { site: "qingxiang", file: "qingxiang-bridge.js", origin: "https://gogo.aiqingxiang.xyz" },
-  { site: "apifuli", file: "apifuli-bridge.js", origin: "https://apifuli.com" }
+  { site: "apifuli", file: "apifuli-bridge.js", origin: "https://apifuli.com" },
+  { site: "openminds", file: "openminds-bridge.js", origin: "https://openminds.one" }
 ];
 
 async function loadBridge({ site, file, origin }, {

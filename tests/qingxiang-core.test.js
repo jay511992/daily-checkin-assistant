@@ -5,7 +5,7 @@ import { validateSettings, dailyTaskDue, pendingTaskSequence, nextDueTask, resul
 const now = Date.parse("2026-12-07T04:05:00Z");
 const completedOthers = {
   lastLoginDay: "2026-12-07", apikeyLastSuccessDay: "2026-12-07", chatflowsLastSuccessDay: "2026-12-07",
-  xingchiLastSuccessDay: "2026-12-07", freeggLastSuccessDay: "2026-12-07", omniaiLastSuccessDay: "2026-12-07", apifuliLastSuccessDay: "2026-12-07"
+  xingchiLastSuccessDay: "2026-12-07", freeggLastSuccessDay: "2026-12-07", omniaiLastSuccessDay: "2026-12-07", apifuliLastSuccessDay: "2026-12-07", openmindsLastSuccessDay: "2026-12-07"
 };
 
 test("Qingxiang catches up at its Beijing time after OmniAI and skips a confirmed day", () => {
@@ -14,7 +14,7 @@ test("Qingxiang catches up at its Beijing time after OmniAI and skips a confirme
   assert.equal(settings.qingxiangTime, "08:05");
   assert.equal(dailyTaskDue(settings, {}, "qingxiang", Date.parse("2026-12-07T00:04:00Z")), false);
   assert.equal(dailyTaskDue(settings, {}, "qingxiang", now), true);
-  assert.equal(pendingTaskSequence(settings, {}, now).at(-2), "qingxiang");
+  assert.equal(pendingTaskSequence(settings, {}, now).at(-3), "qingxiang");
   assert.equal(nextDueTask(settings, completedOthers, now), "qingxiang");
   assert.deepEqual(pendingTaskSequence(settings, completedOthers, now), ["qingxiang"]);
   assert.deepEqual(pendingTaskSequence(settings, { ...completedOthers, qingxiangLastSuccessDay: "2026-12-07" }, now), []);

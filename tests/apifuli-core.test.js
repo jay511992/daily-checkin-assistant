@@ -5,7 +5,7 @@ import { validateSettings, dailyTaskDue, pendingTaskSequence, nextDueTask, resul
 const now = Date.parse("2026-12-07T04:05:00Z");
 const completedOthers = Object.fromEntries([
   "lastLoginDay", "apikeyLastSuccessDay", "chatflowsLastSuccessDay", "xingchiLastSuccessDay",
-  "freeggLastSuccessDay", "omniaiLastSuccessDay", "qingxiangLastSuccessDay"
+  "freeggLastSuccessDay", "omniaiLastSuccessDay", "qingxiangLastSuccessDay", "openmindsLastSuccessDay"
 ].map(key => [key, "2026-12-07"]));
 
 test("APIFuli runs after Qingxiang at its own Beijing time and skips confirmed days", () => {
@@ -14,7 +14,7 @@ test("APIFuli runs after Qingxiang at its own Beijing time and skips confirmed d
   assert.equal(settings.apifuliTime, "08:05");
   assert.equal(dailyTaskDue(settings, {}, "apifuli", Date.parse("2026-12-07T00:04:00Z")), false);
   assert.equal(dailyTaskDue(settings, {}, "apifuli", now), true);
-  assert.deepEqual(pendingTaskSequence(settings, {}, now).slice(-2), ["qingxiang", "apifuli"]);
+  assert.deepEqual(pendingTaskSequence(settings, {}, now).slice(-3), ["qingxiang", "apifuli", "openminds"]);
   assert.equal(nextDueTask(settings, completedOthers, now), "apifuli");
   assert.deepEqual(pendingTaskSequence(settings, completedOthers, now), ["apifuli"]);
   assert.deepEqual(pendingTaskSequence(settings, { ...completedOthers, apifuliLastSuccessDay: "2026-12-07" }, now), []);

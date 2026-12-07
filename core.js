@@ -8,6 +8,7 @@ export const FREEGG_SITE = "https://freegg.app";
 export const OMNIAI_SITE = "https://sub.omniai.cc";
 export const QINGXIANG_SITE = "https://gogo.aiqingxiang.xyz";
 export const APIFULI_SITE = "https://apifuli.com";
+export const OPENMINDS_SITE = "https://openminds.one";
 export const CALLBACK_RULE_ID = 73101;
 export const AGENTROUTER_QUOTA_PER_UNIT = 500000;
 export const RETRY_DELAY = 30 * 60 * 1000;
@@ -33,6 +34,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   qingxiangTime: "08:05",
   apifuliEnabled: true,
   apifuliTime: "08:05",
+  openmindsEnabled: true,
+  openmindsTime: "08:05",
   autoClose: true,
   notify: true
 });
@@ -62,7 +65,7 @@ export function clock(now, timeZone) {
 
 export function validateSettings(input) {
   const result = { ...DEFAULT_SETTINGS };
-  for (const key of ["enabled", "autoClose", "notify", "apikeyEnabled", "chatflowsEnabled", "xingchiEnabled", "freeggEnabled", "omniaiEnabled", "qingxiangEnabled", "apifuliEnabled"]) {
+  for (const key of ["enabled", "autoClose", "notify", "apikeyEnabled", "chatflowsEnabled", "xingchiEnabled", "freeggEnabled", "omniaiEnabled", "qingxiangEnabled", "apifuliEnabled", "openmindsEnabled"]) {
     if (key in input) {
       if (typeof input[key] !== "boolean") throw new Error(key === "apikeyEnabled" ? "apikey.casa 开关设置无效"
         : key === "chatflowsEnabled" ? "ChatflowsAI 开关设置无效"
@@ -70,7 +73,8 @@ export function validateSettings(input) {
             : key === "freeggEnabled" ? "FreeGG 开关设置无效"
               : key === "omniaiEnabled" ? "OmniAI 开关设置无效"
                 : key === "qingxiangEnabled" ? "轻享站开关设置无效"
-                  : key === "apifuliEnabled" ? "AI福利站开关设置无效" : "开关设置无效");
+                  : key === "apifuliEnabled" ? "AI福利站开关设置无效"
+                    : key === "openmindsEnabled" ? "OpenMinds 开关设置无效" : "开关设置无效");
       result[key] = input[key];
     }
   }
@@ -110,6 +114,10 @@ export function validateSettings(input) {
     if (typeof input.apifuliTime !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(input.apifuliTime)) throw new Error("请输入有效的 AI福利站每日时间");
     result.apifuliTime = input.apifuliTime;
   }
+  if ("openmindsTime" in input) {
+    if (typeof input.openmindsTime !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(input.openmindsTime)) throw new Error("请输入有效的 OpenMinds 每日时间");
+    result.openmindsTime = input.openmindsTime;
+  }
   return result;
 }
 
@@ -134,7 +142,7 @@ export function dailyTaskDue(settings, state, task, now = Date.now()) {
     : task === "apikey" ? settings.apikeyEnabled : task === "chatflows" ? settings.chatflowsEnabled
       : task === "xingchi" ? settings.xingchiEnabled : task === "freegg" ? settings.freeggEnabled
         : task === "omniai" ? settings.omniaiEnabled : task === "qingxiang" ? settings.qingxiangEnabled
-          : task === "apifuli" ? settings.apifuliEnabled : false;
+          : task === "apifuli" ? settings.apifuliEnabled : task === "openminds" ? settings.openmindsEnabled : false;
   if (!enabled) return false;
   const timeZone = task === "agentrouter" ? settings.timeZone : "Asia/Shanghai";
   const current = clock(now, timeZone);
@@ -145,7 +153,8 @@ export function dailyTaskDue(settings, state, task, now = Date.now()) {
   const [hour, minute] = (task === "agentrouter" ? settings.time
     : task === "apikey" ? settings.apikeyTime : task === "chatflows" ? settings.chatflowsTime
       : task === "freegg" ? settings.freeggTime : task === "omniai" ? settings.omniaiTime
-        : task === "qingxiang" ? settings.qingxiangTime : task === "apifuli" ? settings.apifuliTime : settings.xingchiTime).split(":").map(Number);
+        : task === "qingxiang" ? settings.qingxiangTime : task === "apifuli" ? settings.apifuliTime
+          : task === "openminds" ? settings.openmindsTime : settings.xingchiTime).split(":").map(Number);
   const blockedDay = task === "agentrouter" ? state.blockedDay : state[`${prefix}BlockedDay`];
   const attemptDay = task === "agentrouter" ? state.attemptDay : state[`${prefix}AttemptDay`];
   const attempts = task === "agentrouter" ? state.automaticAttempts : state[`${prefix}AutomaticAttempts`];
@@ -206,6 +215,7 @@ export function pendingTaskSequence(settings, state, now = Date.now(), { manual 
   appendProtocolOrLegacy("omniai");
   appendProtocolOrLegacy("qingxiang");
   appendProtocolOrLegacy("apifuli");
+  appendProtocolOrLegacy("openminds");
   return tasks;
 }
 
@@ -218,6 +228,7 @@ export function nextDueTask(settings, state, now = Date.now()) {
   if (dailyTaskDue(settings, state, "omniai", now)) return "omniai";
   if (dailyTaskDue(settings, state, "qingxiang", now)) return "qingxiang";
   if (dailyTaskDue(settings, state, "apifuli", now)) return "apifuli";
+  if (dailyTaskDue(settings, state, "openminds", now)) return "openminds";
   return null;
 }
 
@@ -265,8 +276,8 @@ export function resultForTask(task, payload = {}) {
     }
     return { status: "error", message: typeof payload.message === "string" ? payload.message.slice(0, 240) : `${siteName} 签到结果未确认，请打开任务页面查看`, ...common };
   }
-  if (task === "omniai" || task === "qingxiang" || task === "apifuli") {
-    const siteName = task === "apifuli" ? "AI福利站" : task === "qingxiang" ? "轻享站" : "OmniAI";
+  if (task === "omniai" || task === "qingxiang" || task === "apifuli" || task === "openminds") {
+    const siteName = task === "openminds" ? "OpenMinds" : task === "apifuli" ? "AI福利站" : task === "qingxiang" ? "轻享站" : "OmniAI";
     const amount = typeof payload.amount === "number" && Number.isFinite(payload.amount) && payload.amount >= 0 && payload.amount <= 1e15 ? payload.amount : null;
     const balance = typeof payload.balance === "number" && Number.isFinite(payload.balance) && payload.balance >= 0 && payload.balance <= 1e15 ? payload.balance : null;
     const rewardLabel = amount === null ? "" : task === "apifuli" ? formatYuan(amount) : `$${amount.toFixed(2)}`;
@@ -278,6 +289,9 @@ export function resultForTask(task, payload = {}) {
       status: "already_checked_in", message: `${siteName} 今天已签到${amount === null ? "" : `，今日领取 ${rewardLabel}`}`,
       amount, balance
     };
+    if (task === "openminds" && payload.status === "unavailable" && payload.reason === "balance_full") {
+      return { status: "unavailable", reason: "balance_full", message: "OpenMinds 余额已满，暂无可领取额度", balance };
+    }
     if (["needs_login", "needs_attention", "cancelled", "unavailable", "interrupted"].includes(payload.status)) {
       const message = payload.status === "needs_login" ? "需要登录"
         : payload.status === "needs_attention" ? "需要处理"
