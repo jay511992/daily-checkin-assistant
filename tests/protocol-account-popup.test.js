@@ -61,7 +61,133 @@ async function loadPopup(context, snapshot) {
 }
 
 const sites = ["apikey", "chatflows", "xingchi", "freegg", "omniai", "qingxiang", "apifuli", "openminds"];
+const allSites = ["agentrouter", ...sites];
 const accountAction = (row, className) => row.children.flatMap(child => [child, ...child.children]).find(child => child.className === className);
+
+test("all sites are independent collapsed details with a status summary", () => {
+  assert.equal((popup.match(/<details class="site-details" data-site="[^"]+">/g) || []).length, allSites.length);
+  for (const site of allSites) {
+    assert.match(popup, new RegExp(`<details class="site-details" data-site="${site}">`));
+    assert.match(popup, new RegExp(`id="${site}-summary"`));
+  }
+  assert.doesNotMatch(popup, /<details class="site-details"[^>]*\bopen(?:\s|>)/);
+});
+
+test("site summaries report configured progress without replacing detail controls", async context => {
+  const now = Date.now();
+  const { element } = await loadPopup(context, {
+    settings: {}, state: {}, logs: [],
+    accounts: [{ id: "api-a", site: "apikey", name: "A" }],
+    accountStates: { "api-a": { lastSuccessDay: clock(now, "Asia/Shanghai").day } }
+  });
+  assert.equal(element("apikey-summary").textContent, "1/1 已签到");
+  assert.equal(element("apikey-add-account").hidden, false);
+  assert.equal(element("apikey-accounts").children.length, 1);
+});
+
+test("collapsed summaries retain partial completion and flag accounts needing attention", async context => {
+  const now = Date.now();
+  const accounts = sites.flatMap(site => [
+    { id: `${site}-a`, site, name: "A" }, { id: `${site}-b`, site, name: "B", identityError: "needs_login" }
+  ]);
+  const accountStates = Object.fromEntries(sites.map(site => [`${site}-a`, {
+    lastSuccessDay: clock(now, "Asia/Shanghai").day, balance: { value: 12.5, at: now }
+  }]));
+  const { element } = await loadPopup(context, { settings: {}, state: {}, logs: [], accounts, accountStates });
+  for (const site of sites) {
+    assert.equal(element(`${site}-summary`).textContent,
+      site === "freegg" ? "1/2 已刷新 · 1 待处理" : "1/2 已签到 · 1 待处理");
+    assert.equal(element(`${site}-status-dot`).style.background, "#b77714");
+  }
+});
+
+test("collapsed running summaries distinguish refresh from check-in and manual attention", async context => {
+  const snapshot = { settings: {}, state: { run: { task: "freegg", stage: "protocol" } }, logs: [], accounts: [], accountStates: {} };
+  const { element, renderAccounts } = await loadPopup(context, snapshot);
+  assert.equal(element("freegg-summary").textContent, "正在刷新余额");
+  snapshot.state.run = { task: "openminds", stage: "protocol" };
+  await renderAccounts([]);
+  assert.equal(element("openminds-summary").textContent, "正在签到");
+  snapshot.state.run = { task: "agentrouter", attentionShown: true };
+  await renderAccounts([]);
+  assert.equal(element("agentrouter-summary").textContent, "需要手动处理");
+  snapshot.state.run = { task: "omniai", stage: "protocol", attentionShown: true };
+  await renderAccounts([]);
+  assert.equal(element("omniai-summary").textContent, "需要手动处理");
+  snapshot.state.run = { task: "freegg", stage: "freegg" };
+  await renderAccounts([]);
+  assert.equal(element("freegg-summary").textContent, "正在刷新页面");
+});
+
+test("FreeGG summary expires old refreshes and flags a failed balance read", async context => {
+  const now = Date.now();
+  const yesterday = now - 86400000;
+  const accounts = [{ id: "free-a", site: "freegg", name: "A" }];
+  const { element, renderAccounts } = await loadPopup(context, {
+    settings: {}, state: {}, logs: [], accounts,
+    accountStates: { "free-a": { lastResult: { status: "balance_refreshed", at: yesterday },
+      balance: { value: 12.5, at: yesterday } } }
+  });
+  assert.equal(element("freegg-summary").textContent, "0/1 已刷新 · 1 待执行");
+  await renderAccounts(accounts, { "free-a": {
+    lastResult: { status: "balance_refreshed", at: now }, balance: { value: 12.5, at: now },
+    balanceError: "needs_login", balanceErrorAt: now + 1
+  } });
+  assert.equal(element("freegg-summary").textContent, "1/1 已刷新 · 1 待处理");
+  assert.equal(element("freegg-status-dot").style.background, "#b77714");
+});
+
+test("OpenMinds account summary identifies a full balance without claiming check-in", async context => {
+  const { element } = await loadPopup(context, {
+    settings: {}, state: {}, logs: [], accounts: [{ id: "open-a", site: "openminds", name: "A" }],
+    accountStates: { "open-a": { lastResult: { status: "unavailable", reason: "balance_full", at: Date.now() } } }
+  });
+  assert.equal(element("openminds-summary").textContent, "0/1 已签到 · 1 余额已满");
+});
+
+test("FreeGG summary clears older task errors after a successful balance refresh", async context => {
+  const now = Date.now();
+  const { element } = await loadPopup(context, {
+    settings: {}, state: {}, logs: [], accounts: [{ id: "free-a", site: "freegg", name: "A" }],
+    accountStates: { "free-a": { lastResult: { status: "error", at: now - 1000 },
+      balance: { value: 12.5, at: now }, balanceErrorAt: null } }
+  });
+  assert.equal(element("freegg-summary").textContent, "1/1 已刷新");
+  assert.equal(element("freegg-status-dot").style.background, "#16836a");
+});
+
+test("failed background updates mark summaries stale while keeping form inputs", async context => {
+  const snapshot = { settings: {}, state: {}, logs: [], accounts: [], accountStates: {} };
+  const { element, renderAccounts } = await loadPopup(context, snapshot);
+  element("openminds-add-form").open = true;
+  element("openminds-account-name").value = "Pending note";
+  snapshot.error = "后台离线";
+  await renderAccounts([]);
+  for (const site of allSites) assert.equal(element(`${site}-summary`).textContent, "无法读取状态");
+  assert.equal(element("openminds-add-form").open, true);
+  assert.equal(element("openminds-account-name").value, "Pending note");
+});
+
+test("collapsed single-session summaries preserve site-specific outcomes", async context => {
+  const now = Date.now();
+  const snapshot = { settings: {}, state: {
+    lastLoginDay: clock(now, "Asia/Shanghai").day,
+    lastResult: { status: "logged_in", at: now },
+    openmindsLastResult: { status: "unavailable", reason: "balance_full", at: now },
+    freeggLastResult: { status: "page_refreshed", at: now },
+    qingxiangLastResult: { status: "already_checked_in", at: now }
+  }, logs: [] };
+  const { element } = await loadPopup(context, snapshot);
+  assert.equal(element("agentrouter-summary").textContent, "今日已登录");
+  assert.equal(element("openminds-summary").textContent, "余额已满");
+  assert.equal(element("freegg-summary").textContent, "今日页面已刷新");
+  assert.equal(element("qingxiang-summary").textContent, "今日已签到");
+});
+
+test("every collapsed summary reports unavailable background state", async context => {
+  const { element } = await loadPopup(context, { error: "后台不可用" });
+  for (const site of allSites) assert.equal(element(`${site}-summary`).textContent, "无法读取状态");
+});
 
 test("all account managers add the current login without manual credential fields", () => {
   for (const site of sites) {

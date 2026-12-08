@@ -79,3 +79,20 @@ test("OpenMinds owns daily and retry alarms and recovers interrupted page tasks"
   assert.equal(worker.alarms.has("daily"), false);
   assert.equal(worker.alarms.has("retry"), false);
 });
+
+test("OpenMinds saved account retains the full-balance reason and balance in the popup snapshot", async context => {
+  const worker = await createProtocolAccountWorker(context, { tabs: [], accounts: [
+    { id: "full", site: "openminds", name: "Full", token: "full-balance-fixture".repeat(2), externalId: "317" }
+  ], fetch: request => Response.json(request.url.endsWith("/auth/me")
+    ? { code: 0, data: { id: 317, balance: 200 } }
+    : { enabled: true, claimed_today: false, available: 0, target_usd: 200, balance: 200 }) });
+  await worker.send({ type: "RUN_ACCOUNT_NOW", accountId: "full" });
+  for (let i = 0; i < 20 && worker.stored.state.run; i++) await new Promise(resolve => setImmediate(resolve));
+  const snapshot = await worker.snapshot();
+  const state = snapshot.accountStates.full;
+  assert.equal(state.lastResult.status, "unavailable");
+  assert.equal(state.lastResult.reason, "balance_full");
+  assert.equal(state.balance.value, 200);
+  assert.equal(state.lastSuccessDay, undefined);
+  assert.equal(worker.requests.some(request => request.method === "POST"), false);
+});

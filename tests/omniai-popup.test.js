@@ -49,7 +49,7 @@ async function loadPopup(context, snapshot, startAt = Date.now()) {
       onChanged({ state: {} }, "local");
       await setImmediate();
     },
-    advanceToMidnight() { now = midnight.at; midnight.callback(); }
+    advanceToMidnight() { now = midnight.at; midnight.callback(); return now; }
   };
 }
 
@@ -121,6 +121,37 @@ test("OmniAI marks past rewards and never reuses yesterday's amount for today's 
 test("OmniAI replaces loading message when backend is unavailable", async context => {
   const { element } = await loadPopup(context, { error: "后台不可用" });
   assert.match(element("omniai-status-message").textContent, /无法读取 OmniAI 状态/);
+});
+
+test("collapsed summaries expire at each site's midnight", async context => {
+  const now = Date.parse("2026-12-07T15:59:59Z");
+  const { element, advanceToMidnight } = await loadPopup(context, {
+    settings: validateSettings({ timeZone: "UTC" }), logs: [],
+    state: { lastLoginDay: "2026-12-07", lastResult: { status: "logged_in", at: now },
+      openmindsLastResult: { status: "already_checked_in", at: now } }
+  }, now);
+  assert.equal(element("openminds-summary").textContent, "今日已签到");
+  assert.equal(element("agentrouter-summary").textContent, "今日已登录");
+  assert.equal(advanceToMidnight(), Date.parse("2026-12-07T16:00:00Z"));
+  assert.equal(element("openminds-summary").textContent, "上次已签到");
+  assert.equal(element("agentrouter-summary").textContent, "今日已登录");
+  assert.equal(advanceToMidnight(), Date.parse("2026-12-08T00:00:00Z"));
+  assert.equal(element("agentrouter-summary").textContent, "上次已登录");
+});
+
+test("apikey and Chatflows collapsed confirmations expire at Beijing midnight", async context => {
+  const now = Date.parse("2026-12-07T15:59:59Z");
+  const { element, advanceToMidnight } = await loadPopup(context, {
+    settings: validateSettings({}), logs: [], state: {
+      apikeyLastResult: { status: "rewarded", at: now, message: "apikey.casa 签到成功" },
+      chatflowsLastResult: { status: "already_checked_in", at: now, message: "ChatflowsAI 今日已签到" }
+    }
+  }, now);
+  assert.equal(element("apikey-summary").textContent, "今日已签到");
+  assert.equal(element("chatflows-summary").textContent, "今日已签到");
+  advanceToMidnight();
+  assert.equal(element("apikey-summary").textContent, "上次已签到");
+  assert.equal(element("chatflows-summary").textContent, "上次已签到");
 });
 
 test("Qingxiang schedule loads and saves alongside other site controls", async context => {

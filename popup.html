@@ -25,132 +25,178 @@
 
     <div class="sites">
       <section class="site" aria-label="Agent Router">
-        <div class="site-header"><h2><a href="https://ps.air-outer.com/console" target="_blank" rel="noopener noreferrer">Agent Router</a></h2></div>
-        <div class="meta balance" id="last-balance"></div>
-        <details class="account-records">
-          <summary>登录与到账记录</summary>
-          <div class="meta" id="last-login"></div>
-          <div class="meta" id="last-reward"></div>
-          <div class="meta" id="balance-change"></div>
+        <details class="site-details" data-site="agentrouter">
+          <summary class="site-summary"><span id="agentrouter-status-dot" class="status-dot" aria-hidden="true"></span><span class="site-summary-name">Agent Router</span><span id="agentrouter-summary" class="site-summary-status">等待首次执行</span></summary>
+          <div class="site-detail-body">
+            <div class="site-header"><h2><a href="https://ps.air-outer.com/console" target="_blank" rel="noopener noreferrer">Agent Router</a></h2></div>
+            <div class="meta balance" id="last-balance"></div>
+            <details class="account-records">
+              <summary>登录与到账记录</summary>
+              <div class="meta" id="last-login"></div>
+              <div class="meta" id="last-reward"></div>
+              <div class="meta" id="balance-change"></div>
+            </details>
+          </div>
         </details>
       </section>
 
       <section class="site" data-account-site="apikey" aria-label="apikey.casa">
-        <div class="site-header">
-          <h2><span id="apikey-status-dot" class="status-dot" aria-hidden="true"></span><a href="https://apikey.casa/redeem" target="_blank" rel="noopener noreferrer">apikey.casa</a></h2>
-          <button id="apikey-refresh-balances" class="balance-refresh" type="button" hidden>刷新余额</button>
-          <details class="account-editor" id="apikey-add-form">
-            <summary>添加账号</summary>
-            <div class="account-add"><label class="visually-hidden" for="apikey-account-name">apikey.casa 账号备注（可选）</label><input id="apikey-account-name" type="text" maxlength="48" placeholder="备注（可选，自动读取网站账号）" autocomplete="off"><button id="apikey-add-account" type="button">添加账号</button></div>
-            <p class="account-help">先在 apikey.casa 登录，并将该页面切到前台。切换登录后可继续添加。</p>
-          </details>
-        </div>
-        <p class="site-message" id="apikey-status-message">首次执行时请在任务页手动登录</p>
-        <div class="meta" id="apikey-last-balance"></div>
-        <div id="apikey-accounts" class="account-list" aria-live="polite"></div>
+        <details class="site-details" data-site="apikey">
+          <summary class="site-summary"><span id="apikey-status-dot" class="status-dot" aria-hidden="true"></span><span class="site-summary-name">apikey.casa</span><span id="apikey-summary" class="site-summary-status">未添加账号</span></summary>
+          <div class="site-detail-body">
+            <div class="site-header">
+              <h2><a href="https://apikey.casa/redeem" target="_blank" rel="noopener noreferrer">apikey.casa</a></h2>
+              <button id="apikey-refresh-balances" class="balance-refresh" type="button" hidden>刷新余额</button>
+              <details class="account-editor" id="apikey-add-form">
+                <summary>添加账号</summary>
+                <div class="account-add"><label class="visually-hidden" for="apikey-account-name">apikey.casa 账号备注（可选）</label><input id="apikey-account-name" type="text" maxlength="48" placeholder="备注（可选，自动读取网站账号）" autocomplete="off"><button id="apikey-add-account" type="button">添加账号</button></div>
+                <p class="account-help">先在 apikey.casa 登录，并将该页面切到前台。切换登录后可继续添加。</p>
+              </details>
+            </div>
+            <p class="site-message" id="apikey-status-message">首次执行时请在任务页手动登录</p>
+            <div class="meta" id="apikey-last-balance"></div>
+            <div id="apikey-accounts" class="account-list" aria-live="polite"></div>
+          </div>
+        </details>
       </section>
 
       <section class="site" data-account-site="chatflows" aria-label="ChatflowsAI">
-        <div class="site-header">
-          <h2><span id="chatflows-status-dot" class="status-dot" aria-hidden="true"></span><a href="https://ai.chatflowsai.com/checkin/" target="_blank" rel="noopener noreferrer">ChatflowsAI</a></h2>
-          <details class="account-editor" id="chatflows-add-form">
-            <summary>添加账号</summary>
-            <div class="account-add"><label class="visually-hidden" for="chatflows-account-name">ChatflowsAI 账号备注（可选）</label><input id="chatflows-account-name" type="text" maxlength="48" placeholder="备注（可选，自动读取网站账号）" autocomplete="off"><button id="chatflows-add-account" type="button">添加账号</button></div>
-            <p class="account-help">先在 ChatflowsAI 登录，并将该页面切到前台。切换登录后可继续添加。</p>
-          </details>
-        </div>
-        <p class="site-message" id="chatflows-status-message">首次执行时请在任务页手动登录</p>
-        <div class="meta" id="chatflows-last-balance"></div>
-        <div id="chatflows-accounts" class="account-list" aria-live="polite"></div>
+        <details class="site-details" data-site="chatflows">
+          <summary class="site-summary"><span id="chatflows-status-dot" class="status-dot" aria-hidden="true"></span><span class="site-summary-name">ChatflowsAI</span><span id="chatflows-summary" class="site-summary-status">未添加账号</span></summary>
+          <div class="site-detail-body">
+            <div class="site-header">
+              <h2><a href="https://ai.chatflowsai.com/checkin/" target="_blank" rel="noopener noreferrer">ChatflowsAI</a></h2>
+              <details class="account-editor" id="chatflows-add-form">
+                <summary>添加账号</summary>
+                <div class="account-add"><label class="visually-hidden" for="chatflows-account-name">ChatflowsAI 账号备注（可选）</label><input id="chatflows-account-name" type="text" maxlength="48" placeholder="备注（可选，自动读取网站账号）" autocomplete="off"><button id="chatflows-add-account" type="button">添加账号</button></div>
+                <p class="account-help">先在 ChatflowsAI 登录，并将该页面切到前台。切换登录后可继续添加。</p>
+              </details>
+            </div>
+            <p class="site-message" id="chatflows-status-message">首次执行时请在任务页手动登录</p>
+            <div class="meta" id="chatflows-last-balance"></div>
+            <div id="chatflows-accounts" class="account-list" aria-live="polite"></div>
+          </div>
+        </details>
       </section>
 
       <section class="site" data-account-site="xingchi" aria-label="星驰 API">
-        <div class="site-header">
-          <h2><span id="xingchi-status-dot" class="status-dot" aria-hidden="true"></span><a href="https://xingchiapi.com/dashboard" target="_blank" rel="noopener noreferrer">星驰 API</a></h2>
-          <button id="xingchi-refresh-balances" class="balance-refresh" type="button" hidden>刷新余额</button>
-          <details class="account-editor" id="xingchi-add-form">
-            <summary>添加账号</summary>
-            <div class="account-add"><label class="visually-hidden" for="xingchi-account-name">星驰 API 账号备注（可选）</label><input id="xingchi-account-name" type="text" maxlength="48" placeholder="备注（可选，自动读取网站账号）" autocomplete="off"><button id="xingchi-add-account" type="button">添加账号</button></div>
-            <p class="account-help">先在星驰 API 登录，并将仪表盘切到前台。切换登录后可继续添加。</p>
-          </details>
-        </div>
-        <p class="site-message" id="xingchi-status-message">首次执行时请先在星驰 API 页面登录</p>
-        <div class="meta" id="xingchi-last-balance"></div>
-        <div class="meta" id="xingchi-account-balance"></div>
-        <div id="xingchi-accounts" class="account-list" aria-live="polite"></div>
+        <details class="site-details" data-site="xingchi">
+          <summary class="site-summary"><span id="xingchi-status-dot" class="status-dot" aria-hidden="true"></span><span class="site-summary-name">星驰 API</span><span id="xingchi-summary" class="site-summary-status">未添加账号</span></summary>
+          <div class="site-detail-body">
+            <div class="site-header">
+              <h2><a href="https://xingchiapi.com/dashboard" target="_blank" rel="noopener noreferrer">星驰 API</a></h2>
+              <button id="xingchi-refresh-balances" class="balance-refresh" type="button" hidden>刷新余额</button>
+              <details class="account-editor" id="xingchi-add-form">
+                <summary>添加账号</summary>
+                <div class="account-add"><label class="visually-hidden" for="xingchi-account-name">星驰 API 账号备注（可选）</label><input id="xingchi-account-name" type="text" maxlength="48" placeholder="备注（可选，自动读取网站账号）" autocomplete="off"><button id="xingchi-add-account" type="button">添加账号</button></div>
+                <p class="account-help">先在星驰 API 登录，并将仪表盘切到前台。切换登录后可继续添加。</p>
+              </details>
+            </div>
+            <p class="site-message" id="xingchi-status-message">首次执行时请先在星驰 API 页面登录</p>
+            <div class="meta" id="xingchi-last-balance"></div>
+            <div class="meta" id="xingchi-account-balance"></div>
+            <div id="xingchi-accounts" class="account-list" aria-live="polite"></div>
+          </div>
+        </details>
       </section>
 
       <section class="site" data-account-site="freegg" aria-labelledby="freegg-status-label">
-        <div class="site-header">
-          <h2><span id="freegg-status-dot" class="status-dot" aria-hidden="true"></span><a id="freegg-status-label" href="https://freegg.app/dashboard/overview" target="_blank" rel="noopener noreferrer">FreeGG</a></h2>
-          <button id="freegg-refresh-balances" class="balance-refresh" type="button" hidden>刷新余额</button>
-          <details class="account-editor" id="freegg-add-form">
-            <summary>添加账号</summary>
-            <div class="account-add"><label class="visually-hidden" for="freegg-account-name">FreeGG 账号备注（可选）</label><input id="freegg-account-name" type="text" maxlength="48" placeholder="备注（可选，自动读取网站账号）" autocomplete="off"><button id="freegg-add-account" type="button">添加账号</button></div>
-            <p class="account-help">先登录 FreeGG 并将页面切到前台。如弹出安全验证，完成后重新打开助手查看账号和余额；切换登录可继续添加。</p>
-          </details>
-        </div>
-        <p class="site-message" id="freegg-status-message">正在读取 FreeGG 状态…</p>
-        <div class="meta" id="freegg-last-refresh" hidden></div>
-        <div id="freegg-accounts" class="account-list" aria-live="polite"></div>
+        <details class="site-details" data-site="freegg">
+          <summary class="site-summary"><span id="freegg-status-dot" class="status-dot" aria-hidden="true"></span><span class="site-summary-name">FreeGG</span><span id="freegg-summary" class="site-summary-status">未添加账号</span></summary>
+          <div class="site-detail-body">
+            <div class="site-header">
+              <h2><a id="freegg-status-label" href="https://freegg.app/dashboard/overview" target="_blank" rel="noopener noreferrer">FreeGG</a></h2>
+              <button id="freegg-refresh-balances" class="balance-refresh" type="button" hidden>刷新余额</button>
+              <details class="account-editor" id="freegg-add-form">
+                <summary>添加账号</summary>
+                <div class="account-add"><label class="visually-hidden" for="freegg-account-name">FreeGG 账号备注（可选）</label><input id="freegg-account-name" type="text" maxlength="48" placeholder="备注（可选，自动读取网站账号）" autocomplete="off"><button id="freegg-add-account" type="button">添加账号</button></div>
+                <p class="account-help">先登录 FreeGG 并将页面切到前台。如弹出安全验证，完成后重新打开助手查看账号和余额；切换登录可继续添加。</p>
+              </details>
+            </div>
+            <p class="site-message" id="freegg-status-message">正在读取 FreeGG 状态…</p>
+            <div class="meta" id="freegg-last-refresh" hidden></div>
+            <div id="freegg-accounts" class="account-list" aria-live="polite"></div>
+          </div>
+        </details>
       </section>
 
       <section class="site" data-account-site="omniai" aria-labelledby="omniai-status-label">
-        <div class="site-header">
-          <h2><span id="omniai-status-dot" class="status-dot" aria-hidden="true"></span><a id="omniai-status-label" href="https://sub.omniai.cc/checkin/" target="_blank" rel="noopener noreferrer">OmniAI</a></h2>
-          <details class="account-editor" id="omniai-add-form">
-            <summary>添加账号</summary>
-            <div class="account-add"><label class="visually-hidden" for="omniai-account-name">OmniAI 账号备注（可选）</label><input id="omniai-account-name" type="text" maxlength="48" placeholder="备注（可选，自动读取网站账号）" autocomplete="off"><button id="omniai-add-account" type="button">添加账号</button></div>
-            <p class="account-help">先在 OmniAI 登录，并将该页面切到前台。切换登录后可继续添加。</p>
-          </details>
-        </div>
-        <p class="site-message" id="omniai-status-message">正在读取 OmniAI 状态…</p>
-        <div class="meta" id="omniai-last-checkin" hidden></div>
-        <div id="omniai-accounts" class="account-list" aria-live="polite"></div>
+        <details class="site-details" data-site="omniai">
+          <summary class="site-summary"><span id="omniai-status-dot" class="status-dot" aria-hidden="true"></span><span class="site-summary-name">OmniAI</span><span id="omniai-summary" class="site-summary-status">未添加账号</span></summary>
+          <div class="site-detail-body">
+            <div class="site-header">
+              <h2><a id="omniai-status-label" href="https://sub.omniai.cc/checkin/" target="_blank" rel="noopener noreferrer">OmniAI</a></h2>
+              <details class="account-editor" id="omniai-add-form">
+                <summary>添加账号</summary>
+                <div class="account-add"><label class="visually-hidden" for="omniai-account-name">OmniAI 账号备注（可选）</label><input id="omniai-account-name" type="text" maxlength="48" placeholder="备注（可选，自动读取网站账号）" autocomplete="off"><button id="omniai-add-account" type="button">添加账号</button></div>
+                <p class="account-help">先在 OmniAI 登录，并将该页面切到前台。切换登录后可继续添加。</p>
+              </details>
+            </div>
+            <p class="site-message" id="omniai-status-message">正在读取 OmniAI 状态…</p>
+            <div class="meta" id="omniai-last-checkin" hidden></div>
+            <div id="omniai-accounts" class="account-list" aria-live="polite"></div>
+          </div>
+        </details>
       </section>
 
       <section class="site" data-account-site="qingxiang" aria-labelledby="qingxiang-status-label">
-        <div class="site-header">
-          <h2><span id="qingxiang-status-dot" class="status-dot" aria-hidden="true"></span><a id="qingxiang-status-label" href="https://gogo.aiqingxiang.xyz/check-in" target="_blank" rel="noopener noreferrer">轻享站</a></h2>
-          <button id="qingxiang-refresh-balances" class="balance-refresh" type="button" hidden>刷新余额</button>
-          <details class="account-editor" id="qingxiang-add-form">
-            <summary>添加账号</summary>
-            <div class="account-add"><label class="visually-hidden" for="qingxiang-account-name">轻享站账号备注（可选）</label><input id="qingxiang-account-name" type="text" maxlength="48" placeholder="备注（可选，自动读取网站账号）" autocomplete="off"><button id="qingxiang-add-account" type="button">添加账号</button></div>
-            <p class="account-help">先在轻享站登录，并将该页面切到前台。切换登录后可继续添加。</p>
-          </details>
-        </div>
-        <p class="site-message" id="qingxiang-status-message">正在读取轻享站状态…</p>
-        <div class="meta" id="qingxiang-last-checkin" hidden></div>
-        <div id="qingxiang-accounts" class="account-list" aria-live="polite"></div>
+        <details class="site-details" data-site="qingxiang">
+          <summary class="site-summary"><span id="qingxiang-status-dot" class="status-dot" aria-hidden="true"></span><span class="site-summary-name">轻享站</span><span id="qingxiang-summary" class="site-summary-status">未添加账号</span></summary>
+          <div class="site-detail-body">
+            <div class="site-header">
+              <h2><a id="qingxiang-status-label" href="https://gogo.aiqingxiang.xyz/check-in" target="_blank" rel="noopener noreferrer">轻享站</a></h2>
+              <button id="qingxiang-refresh-balances" class="balance-refresh" type="button" hidden>刷新余额</button>
+              <details class="account-editor" id="qingxiang-add-form">
+                <summary>添加账号</summary>
+                <div class="account-add"><label class="visually-hidden" for="qingxiang-account-name">轻享站账号备注（可选）</label><input id="qingxiang-account-name" type="text" maxlength="48" placeholder="备注（可选，自动读取网站账号）" autocomplete="off"><button id="qingxiang-add-account" type="button">添加账号</button></div>
+                <p class="account-help">先在轻享站登录，并将该页面切到前台。切换登录后可继续添加。</p>
+              </details>
+            </div>
+            <p class="site-message" id="qingxiang-status-message">正在读取轻享站状态…</p>
+            <div class="meta" id="qingxiang-last-checkin" hidden></div>
+            <div id="qingxiang-accounts" class="account-list" aria-live="polite"></div>
+          </div>
+        </details>
       </section>
 
       <section class="site" data-account-site="apifuli" aria-labelledby="apifuli-status-label">
-        <div class="site-header">
-          <h2><span id="apifuli-status-dot" class="status-dot" aria-hidden="true"></span><a id="apifuli-status-label" href="https://apifuli.com/checkin" target="_blank" rel="noopener noreferrer">AI福利站</a></h2>
-          <button id="apifuli-refresh-balances" class="balance-refresh" type="button" hidden>刷新余额</button>
-          <details class="account-editor" id="apifuli-add-form">
-            <summary>添加账号</summary>
-            <div class="account-add"><label class="visually-hidden" for="apifuli-account-name">AI福利站账号备注（可选）</label><input id="apifuli-account-name" type="text" maxlength="48" placeholder="备注（可选，自动读取网站账号）" autocomplete="off"><button id="apifuli-add-account" type="button">添加账号</button></div>
-            <p class="account-help">先在 AI福利站登录，保持该页在前台，再添加账号。</p>
-          </details>
-        </div>
-        <p class="site-message" id="apifuli-status-message">正在读取 AI福利站状态…</p>
-        <div class="meta" id="apifuli-last-checkin" hidden></div>
-        <div id="apifuli-accounts" class="account-list" aria-live="polite"></div>
+        <details class="site-details" data-site="apifuli">
+          <summary class="site-summary"><span id="apifuli-status-dot" class="status-dot" aria-hidden="true"></span><span class="site-summary-name">AI福利站</span><span id="apifuli-summary" class="site-summary-status">未添加账号</span></summary>
+          <div class="site-detail-body">
+            <div class="site-header">
+              <h2><a id="apifuli-status-label" href="https://apifuli.com/checkin" target="_blank" rel="noopener noreferrer">AI福利站</a></h2>
+              <button id="apifuli-refresh-balances" class="balance-refresh" type="button" hidden>刷新余额</button>
+              <details class="account-editor" id="apifuli-add-form">
+                <summary>添加账号</summary>
+                <div class="account-add"><label class="visually-hidden" for="apifuli-account-name">AI福利站账号备注（可选）</label><input id="apifuli-account-name" type="text" maxlength="48" placeholder="备注（可选，自动读取网站账号）" autocomplete="off"><button id="apifuli-add-account" type="button">添加账号</button></div>
+                <p class="account-help">先在 AI福利站登录，保持该页在前台，再添加账号。</p>
+              </details>
+            </div>
+            <p class="site-message" id="apifuli-status-message">正在读取 AI福利站状态…</p>
+            <div class="meta" id="apifuli-last-checkin" hidden></div>
+            <div id="apifuli-accounts" class="account-list" aria-live="polite"></div>
+          </div>
+        </details>
       </section>
+
       <section class="site" data-account-site="openminds" aria-labelledby="openminds-status-label">
-        <div class="site-header">
-          <h2><span id="openminds-status-dot" class="status-dot" aria-hidden="true"></span><a id="openminds-status-label" href="https://openminds.one/custom/claim" target="_blank" rel="noopener noreferrer">OpenMinds</a></h2>
-          <button id="openminds-refresh-balances" class="balance-refresh" type="button" hidden>刷新余额</button>
-          <details class="account-editor" id="openminds-add-form">
-            <summary>添加账号</summary>
-            <div class="account-add"><label class="visually-hidden" for="openminds-account-name">OpenMinds 账号备注（可选）</label><input id="openminds-account-name" type="text" maxlength="48" placeholder="备注（可选，自动读取网站账号）" autocomplete="off"><button id="openminds-add-account" type="button">添加账号</button></div>
-            <p class="account-help">先在 OpenMinds 登录，保持该页在前台，再添加账号。</p>
-          </details>
-        </div>
-        <p class="site-message" id="openminds-status-message">正在读取 OpenMinds 状态…</p>
-        <div class="meta" id="openminds-last-checkin" hidden></div>
-        <div id="openminds-accounts" class="account-list" aria-live="polite"></div>
+        <details class="site-details" data-site="openminds">
+          <summary class="site-summary"><span id="openminds-status-dot" class="status-dot" aria-hidden="true"></span><span class="site-summary-name">OpenMinds</span><span id="openminds-summary" class="site-summary-status">未添加账号</span></summary>
+          <div class="site-detail-body">
+            <div class="site-header">
+              <h2><a id="openminds-status-label" href="https://openminds.one/custom/claim" target="_blank" rel="noopener noreferrer">OpenMinds</a></h2>
+              <button id="openminds-refresh-balances" class="balance-refresh" type="button" hidden>刷新余额</button>
+              <details class="account-editor" id="openminds-add-form">
+                <summary>添加账号</summary>
+                <div class="account-add"><label class="visually-hidden" for="openminds-account-name">OpenMinds 账号备注（可选）</label><input id="openminds-account-name" type="text" maxlength="48" placeholder="备注（可选，自动读取网站账号）" autocomplete="off"><button id="openminds-add-account" type="button">添加账号</button></div>
+                <p class="account-help">先在 OpenMinds 登录，保持该页在前台，再添加账号。</p>
+              </details>
+            </div>
+            <p class="site-message" id="openminds-status-message">正在读取 OpenMinds 状态…</p>
+            <div class="meta" id="openminds-last-checkin" hidden></div>
+            <div id="openminds-accounts" class="account-list" aria-live="polite"></div>
+          </div>
+        </details>
       </section>
     </div>
 

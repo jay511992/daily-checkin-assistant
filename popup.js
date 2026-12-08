@@ -53,6 +53,91 @@ function dateTime(value, timeZone = snapshot?.settings.timeZone || BEIJING_TIME_
   }).format(new Date(value));
 }
 
+function setSiteSummary(site, text, color) {
+  const summary = $(`${site}-summary`);
+  if (summary) summary.textContent = text;
+  const dot = $(`${site}-status-dot`);
+  if (dot && color) dot.style.background = color;
+}
+
+function summaryFromMessage(message) {
+  if (!message) return "未执行";
+  if (/无法读取/.test(message)) return "无法读取状态";
+  if (/正在.*刷新/.test(message)) return "正在刷新余额";
+  if (/正在/.test(message)) return "执行中";
+  if (/余额已满/.test(message)) return "余额已满";
+  if (/今日页面已刷新/.test(message)) return "今日页面已刷新";
+  if (/上次页面已刷新/.test(message)) return "上次页面已刷新";
+  if (/今日已登录/.test(message)) return "今日已登录";
+  if (/上次已登录/.test(message)) return "上次已登录";
+  if (/今日已签到/.test(message)) return "今日已签到";
+  if (/上次已签到/.test(message)) return "上次已签到";
+  if (/需要|登录|验证|处理|失败|未确认|暂停/.test(message)) return "需要处理";
+  return /暂无|首次/.test(message) ? "未执行" : message;
+}
+
+function renderAgentrouterSummary(now = Date.now()) {
+  if (!snapshot?.state) {
+    setSiteSummary("agentrouter", "无法读取状态", "#b77714");
+    return;
+  }
+  const { state, settings = {} } = snapshot;
+  if (state.run?.task === "agentrouter") {
+    setSiteSummary("agentrouter", state.run.attentionShown ? "需要手动处理" : "正在登录", state.run.attentionShown ? "#b77714" : "#3566df");
+    return;
+  }
+  const day = clock(now, settings.timeZone || BEIJING_TIME_ZONE).day;
+  const loggedInToday = state.lastLoginDay === day;
+  const loggedInBefore = Boolean(state.lastLoginDay || state.lastLoginAt);
+  const status = state.lastResult?.status;
+  if (status === "needs_login" || status === "needs_attention" || status === "error" || status === "interrupted") {
+    setSiteSummary("agentrouter", "需要处理", "#b77714");
+  } else if (loggedInToday) {
+    setSiteSummary("agentrouter", "今日已登录", "#16836a");
+  } else if (loggedInBefore) {
+    setSiteSummary("agentrouter", "上次已登录", "#9aa6bd");
+  } else {
+    setSiteSummary("agentrouter", "未执行", "#b77714");
+  }
+}
+
+function renderAccountSummary(site, accounts, now) {
+  const run = snapshot.state.run;
+  if (run?.task === site) {
+    const action = site === "freegg" ? run.stage === "protocol" ? "正在刷新余额" : "正在刷新页面" : "正在签到";
+    setSiteSummary(site, run.attentionShown ? "需要手动处理" : action, run.attentionShown ? "#b77714" : "#3566df");
+    return;
+  }
+  const day = clock(now, BEIJING_TIME_ZONE).day;
+  let completed = 0;
+  let attention = 0;
+  let full = 0;
+  let remaining = 0;
+  for (const account of accounts) {
+    const state = snapshot.accountStates[account.id];
+    const refreshed = site === "freegg" && (
+      (state?.lastResult?.status === "balance_refreshed" && typeof state.lastResult.at === "number" && clock(state.lastResult.at, BEIJING_TIME_ZONE).day === day)
+      || (typeof state?.balance?.at === "number" && clock(state.balance.at, BEIJING_TIME_ZONE).day === day));
+    const done = site === "freegg" ? refreshed : state?.lastSuccessDay === day;
+    const balanceFull = site === "openminds" && state?.lastResult?.status === "unavailable" && state.lastResult.reason === "balance_full";
+    const refreshedAfterResult = site === "freegg" && typeof state?.balance?.at === "number" && state.balance.at >= (state.lastResult?.at || 0);
+    const needsAttention = account.identityError === "needs_login" || Boolean(state?.balanceErrorAt)
+      || (!refreshedAfterResult && ["needs_login", "needs_attention", "error", "interrupted"].includes(state?.lastResult?.status))
+      || (state?.lastResult?.status === "unavailable" && !balanceFull);
+    if (done) completed++;
+    if (needsAttention) attention++;
+    if (balanceFull) full++;
+    if (!done && !needsAttention && !balanceFull) remaining++;
+  }
+  const action = site === "freegg" ? "已刷新" : "已签到";
+  const parts = [`${completed}/${accounts.length} ${action}`];
+  if (attention) parts.push(`${attention} 待处理`);
+  if (full) parts.push(`${full} 余额已满`);
+  if (remaining) parts.push(`${remaining} 待执行`);
+  const color = attention || full ? "#b77714" : completed === accounts.length ? "#16836a" : "#8792a7";
+  setSiteSummary(site, parts.join(" · "), color);
+}
+
 function accountResultText(account, state, now = Date.now()) {
   const result = state?.lastResult;
   if (!result) return account.site === "freegg" ? state?.balance ? "余额已读取" : "等待首次读取" : "等待首次签到";
@@ -101,11 +186,17 @@ function accountBalanceText(state, now, site) {
 }
 
 function renderAccounts(now = Date.now()) {
+  renderAgentrouterSummary(now);
   for (const site of accountSites) {
     const list = $(`${site}-accounts`);
     list.replaceChildren();
     const accounts = snapshot.accounts.filter(account => account.site === site);
     const active = snapshot.state.run?.task === site;
+    if (accounts.length > 0) renderAccountSummary(site, accounts, now);
+    else if (active) {
+      const action = site === "freegg" ? snapshot.state.run.stage === "protocol" ? "正在刷新余额" : "正在刷新页面" : "正在签到";
+      setSiteSummary(site, snapshot.state.run.attentionShown ? "需要手动处理" : action, snapshot.state.run.attentionShown ? "#b77714" : "#3566df");
+    }
     $(`${site}-status-message`).hidden = accounts.length > 0 && !active;
     if (balanceSites.includes(site)) $(`${site}-refresh-balances`).hidden = accounts.length === 0;
     for (const account of accounts) {
@@ -195,6 +286,7 @@ function renderXingchi(now) {
   const { message, color, rewardText, rewardAt } = xingchiDisplay(snapshot.state, now);
   $("xingchi-status-message").textContent = message;
   $("xingchi-status-dot").style.background = color;
+  setSiteSummary("xingchi", summaryFromMessage(message), color);
   $("xingchi-last-balance").textContent = rewardAt ? `${rewardText} · ${dateTime(rewardAt, XINGCHI_TIME_ZONE)}` : rewardText;
   const balance = snapshot.state.xingchiAccountBalance;
   $("xingchi-account-balance").textContent = balance
@@ -237,6 +329,7 @@ function renderFreegg(now) {
   }
   $("freegg-status-message").textContent = message;
   $("freegg-status-dot").style.background = color;
+  setSiteSummary("freegg", summaryFromMessage(message), color);
   const record = $("freegg-last-refresh");
   record.hidden = !successAt;
   record.textContent = successAt
@@ -292,7 +385,9 @@ function renderCheckinSite(site, siteName, runMessage, statusLabels, now) {
     message = `${siteName} ${confirmedToday ? "今日已签到" : "上次已签到"}`;
     color = confirmedToday ? "#16836a" : "#9aa6bd";
   } else if (result) {
-    message = statusLabels[result.status] || result.message || `${siteName} 签到结果未确认。`;
+    message = site === "openminds" && result.reason === "balance_full"
+      ? "OpenMinds 余额已满，暂无可领取额度"
+      : statusLabels[result.status] || result.message || `${siteName} 签到结果未确认。`;
   }
   $(`${site}-status-message`).textContent = message;
   $(`${site}-status-dot`).style.background = color;
@@ -306,10 +401,21 @@ function renderCheckinSite(site, siteName, runMessage, statusLabels, now) {
     typeof balance === "number" ? `${confirmedToday ? "余额" : "上次确认余额"} ${money(balance)}` : "",
     confirmedAt ? dateTime(confirmedAt, BEIJING_TIME_ZONE) : ""
   ].filter(Boolean).join(" · ") : "";
+  if (!accounts.length) setSiteSummary(site, summaryFromMessage(message), color);
 }
 
 function renderDailyStatuses() {
   const now = Date.now();
+  for (const site of ["apikey", "chatflows"]) {
+    if (snapshot.accounts.some(account => account.site === site) || snapshot.state.run?.task === site) continue;
+    const result = snapshot.state[`${site}LastResult`];
+    if (result?.status !== "rewarded" && result?.status !== "already_checked_in") continue;
+    const day = result.at ? clock(result.at, BEIJING_TIME_ZONE).day : snapshot.state[`${site}LastSuccessDay`];
+    const today = day === clock(now, BEIJING_TIME_ZONE).day;
+    const message = `${taskNames[site]} ${today ? "今日已签到" : "上次已签到"}`;
+    $(`${site}-status-message`).textContent = message;
+    setSiteSummary(site, summaryFromMessage(message), today ? "#16836a" : "#9aa6bd");
+  }
   renderXingchi(now);
   renderFreegg(now);
   renderCheckinSite("omniai", "OmniAI", omniaiRunMessage, omniaiLabels, now);
@@ -318,7 +424,10 @@ function renderDailyStatuses() {
   renderCheckinSite("openminds", "OpenMinds", openmindsRunMessage, openmindsLabels, now);
   renderAccounts(now);
   clearTimeout(dailyStatusTimer);
-  const midnight = nextScheduledAt({ time: "00:00", timeZone: BEIJING_TIME_ZONE }, now);
+  const midnight = Math.min(
+    nextScheduledAt({ time: "00:00", timeZone: BEIJING_TIME_ZONE }, now),
+    nextScheduledAt({ time: "00:00", timeZone: snapshot.settings.timeZone || BEIJING_TIME_ZONE }, now)
+  );
   dailyStatusTimer = setTimeout(renderDailyStatuses, midnight - now);
 }
 
@@ -374,6 +483,7 @@ async function render() {
   $("apikey-status-dot").style.background = state.run?.task === "apikey" ? "#3566df"
     : apikeyAccountCount > 0 ? "#8792a7"
     : state.apikeyLastResult?.status === "rewarded" || state.apikeyLastResult?.status === "already_checked_in" ? "#16836a" : "#b77714";
+  if (!apikeyAccountCount) setSiteSummary("apikey", summaryFromMessage($("apikey-status-message").textContent), $("apikey-status-dot").style.background);
   const balance = state.apikeyBalance;
   $("apikey-last-balance").textContent = snapshot.accounts.some(account => account.site === "apikey") ? ""
     : balance
@@ -390,6 +500,7 @@ async function render() {
   $("chatflows-status-dot").style.background = state.run?.task === "chatflows" ? "#3566df"
     : chatflowsAccountCount > 0 ? "#8792a7"
     : chatflowsResult?.status === "rewarded" || chatflowsResult?.status === "already_checked_in" ? "#16836a" : "#b77714";
+  if (!chatflowsAccountCount) setSiteSummary("chatflows", summaryFromMessage($("chatflows-status-message").textContent), $("chatflows-status-dot").style.background);
   const chatflowsBalance = state.chatflowsBalance;
   $("chatflows-last-balance").textContent = snapshot.accounts.some(account => account.site === "chatflows") ? ""
     : chatflowsBalance
@@ -511,18 +622,22 @@ $("clear-logs").addEventListener("click", event => {
 });
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && ["settings", "state", "logs", "accounts", "accountStates"].some(key => key in changes)) {
-    void render().catch(() => {});
+    void render().catch(renderUnavailable);
   }
 });
 void render().then(() => {
   if (snapshot.accounts.length) {
     void request({ type: "REFRESH_ACCOUNT_NAMES" }).catch(error => { $("feedback").textContent = error.message; });
   }
-}).catch(error => {
+}).catch(renderUnavailable);
+
+function renderUnavailable(error) {
+  clearTimeout(dailyStatusTimer);
   $("status-message").textContent = error.message;
   $("freegg-status-message").textContent = "暂时无法读取 FreeGG 状态。请重新打开弹窗。";
   $("omniai-status-message").textContent = "暂时无法读取 OmniAI 状态。请重新打开弹窗。";
   $("qingxiang-status-message").textContent = "暂时无法读取轻享站状态。请重新打开弹窗。";
   $("apifuli-status-message").textContent = "暂时无法读取 AI福利站状态。请重新打开弹窗。";
   $("openminds-status-message").textContent = "暂时无法读取 OpenMinds 状态。请重新打开弹窗。";
-});
+  for (const site of ["agentrouter", ...accountSites]) setSiteSummary(site, "无法读取状态", "#b77714");
+}

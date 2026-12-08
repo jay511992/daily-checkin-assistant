@@ -1092,6 +1092,9 @@ function protocolResultForAccount(site, result) {
   if (site === "freegg" && result.status === "balance_refreshed") {
     return { status: "balance_refreshed", message: "FreeGG 账号余额已刷新", balance: result.balance };
   }
+  if (site === "openminds" && result.status === "unavailable" && result.reason === "balance_full") {
+    return resultForTask(site, result);
+  }
   if (result.status === "unavailable") {
     return { status: "unavailable", message: `${protocolSiteName(site)} 当前暂不可签到` };
   }

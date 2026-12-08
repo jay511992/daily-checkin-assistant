@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "多站每日签到助手",
-  "version": "1.20.0",
+  "version": "1.20.1",
   "description": "按顺序定时处理 Agent Router、apikey.casa、ChatflowsAI、星驰 API、FreeGG、OmniAI、轻享站、AI福利站与 OpenMinds 每日签到。",
   "minimum_chrome_version": "120",
   "permissions": [
