@@ -190,3 +190,64 @@ FreeGG 多账号验收：
 - 次日定时触发：保持 Edge 运行，到设定时间后核对各账号日期、奖励与余额；同日再次执行应跳过。
 - 未签到账号的独立首次领取：在站点允许签到时点对应账号“签到”，核对服务器确认结果及余额，其他账号记录应保持不变。本次各有效签到账号均已完成当天签到，独立提交、互斥及取消路径由回归测试覆盖。
 - 星驰真实自动续期：本次手动更新登录后的用户名与余额已确认；下次访问令牌过期时再确认自动续期结果。
+  
+  # 公益站点汇总（AFF 注册链接）
+
+> 更新日期：2026-12-08 · 共 6 个站点
+
+## 1. FreeGG
+
+- **AFF 注册链接**：https://freegg.app/sign-up?aff=Jaxw
+- **注册要求**：使用 30 天以上的 GitHub 账号注册
+- **模型**：gpt-6.1-sol
+- **额度**：注册 +100；每日签到 +20
+
+## 2. 星驰
+
+- **AFF 注册链接**：https://xingchiapi.com/register?aff=MVJ2B54JYLTS
+- **模型**：gpt-6.1-sol
+- **兑换码**：注册后经链接拉起 TG（https://t.me/xingchi66bot?start=inv_9263311347）进群，找 TG 机器人领取 **$1000 兑换码**（必须用链接拉起 TG 才行）
+- **额度**：注册 + 兑换码 $1000；每日签到 +300
+
+## 3. AGENTROUTER
+
+- **AFF 注册链接**：https://agentrouter.org/register?aff=dKdY
+- **注册要求**：使用 1 年以上的 GitHub 账号注册
+- **模型**：gpt-6.2sol、gemini4
+- **额度**：注册 +150 刀；每日签到 +25
+- **备注**：老牌公益站
+
+## 4. omniai
+
+- **AFF 注册链接**：https://sub.omniai.cc/register?aff=BXJQR745HZGE
+- **模型**：gpt-6a、gpt-6.1sol
+- **额度**：注册 +$88；首次调用 +$800；累计消耗 $500 后再 +$1000
+- **邀请码领取**：TG 机器人 @OmniAI_cc_Assistant_Bot
+- **备注**：公益站，资源有限；注册时提示风控的自己提交内容，后台管理审核，24 小时内出结果
+
+## 5. chatflowsai
+
+- **AFF 注册链接**：https://ai.chatflowsai.com/register?aff=AFNDP6AEE48C
+- **注册方式**：TG 登录（老牌公益站，现已开闸）
+- **模型**：gpt-6a、gpt-6.1sol
+- **额度**：注册 +200；每日签到 +50
+
+## 6. openminds
+
+- **AFF 注册链接**：https://openminds.one/register?aff=2BVEMH5EERND
+- **模型**：gpt-6a、gpt-6.1sol
+- **额度**：注册 +30；每日签到补满 200
+
+---
+
+## 速查表
+
+| 站点 | 注册方式/要求 | 模型 | 注册额度 | 每日签到 | 备注 |
+| --- | --- | --- | --- | --- | --- |
+| FreeGG | GitHub（≥30 天） | gpt-6.1-sol | +100 | +20/日 | — |
+| 星驰 | 链接拉起 TG 领兑换码 | gpt-6.1-sol | +$1000 兑换码 | +300/日 | 必须用链接拉起 TG |
+| AGENTROUTER | GitHub（≥1 年） | gpt-6.2sol、gemini4 | +150 刀 | +25/日 | 老牌公益站 |
+| omniai | 风控需自提审核（24h 内） | gpt-6a、gpt-6.1sol | +$88，首调 +$800，耗 $500 后 +$1000 | — | TG 机器人领邀请码 |
+| chatflowsai | TG 登录 | gpt-6a、gpt-6.1sol | +200 | +50/日 | 老牌公益开闸 |
+| openminds | — | gpt-6a、gpt-6.1sol | +30 | 补满 200/日 | — |
+
