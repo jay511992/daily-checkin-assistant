@@ -101,6 +101,41 @@ test("apikey claims the published reward when its status omits enabled", async (
   ]);
 });
 
+for (const site of ["apikey", "chatflows", "omniai"]) {
+  test(`${site} preserves a confirmed reward and reports a rejected final balance request`, async () => {
+    for (const [httpStatus, expectedError] of [[401, "needs_login"], [403, "needs_attention"], [503, "error"]]) {
+      const calls = [];
+      const replies = site === "apikey" ? [
+        { id: 17, balance: 10 }, { enabled: true, checked_in: false, reward: 2 }, { checked_in: true, reward: 2 }
+      ] : [{ enabled: true, can_checkin: true, checked_in: false, balance: 10 }, { amount: 2 }];
+      const result = await runProtocolCheckin(site, token, async (_url, options) => {
+        calls.push(options.method);
+        return calls.length <= replies.length ? response(replies[calls.length - 1]) : response({}, httpStatus);
+      }, { expectedExternalId: "17" });
+      assert.equal(result.status, "rewarded");
+      assert.equal(result.amount, 2);
+      assert.equal(result.balanceError, expectedError);
+      assert.equal(result.balance, undefined);
+      assert.equal(calls.filter(method => method === "POST").length, 1);
+    }
+  });
+}
+
+for (const site of ["chatflows", "omniai"]) {
+  test(`${site} reads a post-claim balance without resubmitting and checks the account identity`, async () => {
+    for (const externalId of ["17", "18"]) {
+      const calls = [];
+      const result = await readProtocolAccountBalance(site, token, async (url, options) => {
+        calls.push(options.method);
+        return response(url.endsWith("/auth/me") ? { id: Number(externalId), username: "fixture" } : { balance: 12 });
+      }, { expectedExternalId: "17" });
+      assert.equal(result.status, externalId === "17" ? "balance_refreshed" : "needs_login");
+      assert.ok(calls.every(method => method === "GET"));
+      if (externalId === "17") assert.equal(result.balance, 12);
+    }
+  });
+}
+
 test("already-claimed, disabled, and malformed statuses never claim", async () => {
   const fixtures = [
     ["apikey", [{ id: 17 }, { checked_in: true, reward: 2 }], "already_checked_in"],

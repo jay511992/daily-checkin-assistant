@@ -119,6 +119,31 @@ test("collapsed running summaries distinguish refresh from check-in and manual a
   assert.equal(element("freegg-summary").textContent, "正在刷新页面");
 });
 
+test("Chatflows and OmniAI show a final authorization failure beside their confirmed reward and clear it after recovery", async context => {
+  const now = Date.now();
+  const accounts = ["chatflows", "omniai"].map(site => ({ id: site, site, name: "Fixture" }));
+  const accountStates = Object.fromEntries(accounts.map(({ id }) => [id, {
+    lastSuccessDay: clock(now, "Asia/Shanghai").day,
+    lastResult: { status: "rewarded", amount: 2, at: now, balanceError: "needs_login" },
+    balanceError: "needs_login", balanceErrorAt: now
+  }]));
+  const { element, renderAccounts } = await loadPopup(context, { settings: {}, state: {}, logs: [], accounts, accountStates });
+  for (const { site } of accounts) {
+    const result = element(`${site}-accounts`).children[0].children.find(child => child.className === "account-row-result");
+    assert.match(result.textContent, /签到成功.*奖励/);
+    assert.match(result.textContent, /登录.*失效.*更新登录/);
+    assert.equal(element(`${site}-summary`).textContent, "1/1 已签到 · 1 待处理");
+    accountStates[site].balanceError = null;
+    accountStates[site].balanceErrorAt = null;
+  }
+  await renderAccounts(accounts, accountStates);
+  for (const { site } of accounts) {
+    const result = element(`${site}-accounts`).children[0].children.find(child => child.className === "account-row-result");
+    assert.doesNotMatch(result.textContent, /失效|更新登录/);
+    assert.equal(element(`${site}-summary`).textContent, "1/1 已签到");
+  }
+});
+
 test("FreeGG summary expires old refreshes and flags a failed balance read", async context => {
   const now = Date.now();
   const yesterday = now - 86400000;

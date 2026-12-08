@@ -180,7 +180,7 @@ async function finish(result, payload = {}) {
         };
         updated.balanceErrorAt = null;
         updated.balanceError = null;
-      } else if (BALANCE_SITES.includes(run.task) && success) {
+      } else if (success && (BALANCE_SITES.includes(run.task) || result.balanceError)) {
         updated.balanceErrorAt = now;
         updated.balanceError = result.balanceError || "error";
       }
@@ -1003,32 +1003,44 @@ async function withProtocolAccountSession(accountId, operation, signal) {
     let account = (await data()).accounts.find(item => item.id === accountId);
     if (!account || signal?.aborted) return { account, result: { status: "cancelled" } };
     let result = await operation(account);
-    if (account.site === "freegg" || (result.status !== "needs_login" && result.balanceError !== "needs_login")) return { account, result };
-    const renewed = await renewProtocolAccountSession(account, signal);
-    if (renewed.status !== "refreshed") return { account, result: result.balanceError
-      ? { ...result, balanceError: renewed.status } : { status: renewed.status } };
-    const session = capturedSession(renewed);
-    const saved = await serial(async () => {
-      const { accounts, accountStates } = await data();
-      const current = accounts.find(item => item.id === accountId && item.token === account.token && item.refreshToken === account.refreshToken);
-      if (!current) return null;
-      delete current.refreshToken;
-      delete current.expiresAt;
-      Object.assign(current, session, { sessionUpdatedAt: Date.now() });
-      restoreProtocolLoginState(accountStates[accountId]);
-      await chrome.storage.local.set({ accounts, accountStates });
-      return current;
-    });
-    if (!saved || signal?.aborted) return { account: saved, result: { status: "cancelled" } };
-    account = saved;
-    if (result.balanceError) {
-      const balance = await readProtocolAccountBalance(account.site, account.token, fetch, { expectedExternalId: account.externalId, signal });
-      if (balance.status === "balance_refreshed") {
-        delete result.balanceError;
-        result.balance = balance.balance;
-        result.externalId = balance.externalId;
-      } else result.balanceError = balance.status;
-    } else result = await operation(account);
+    if (account.site !== "freegg" && (result.status === "needs_login" || result.balanceError === "needs_login")) {
+      const renewed = await renewProtocolAccountSession(account, signal);
+      if (renewed.status !== "refreshed") return { account, result: result.balanceError
+        ? { ...result, balanceError: renewed.status } : { status: renewed.status } };
+      const session = capturedSession(renewed);
+      const saved = await serial(async () => {
+        const { accounts, accountStates } = await data();
+        const current = accounts.find(item => item.id === accountId && item.token === account.token && item.refreshToken === account.refreshToken);
+        if (!current) return null;
+        delete current.refreshToken;
+        delete current.expiresAt;
+        Object.assign(current, session, { sessionUpdatedAt: Date.now() });
+        await chrome.storage.local.set({ accounts, accountStates });
+        return current;
+      });
+      if (!saved || signal?.aborted) return { account: saved, result: { status: "cancelled" } };
+      account = saved;
+      if (result.balanceError) {
+        const balance = await readProtocolAccountBalance(account.site, account.token, fetch, { expectedExternalId: account.externalId, signal });
+        if (balance.status === "balance_refreshed") {
+          delete result.balanceError;
+          result.balance = balance.balance;
+          result.externalId = balance.externalId;
+        } else result.balanceError = balance.status;
+      } else result = await operation(account);
+    }
+    if (["identity_verified", "balance_refreshed", "rewarded", "already_checked_in"].includes(result.status) && result.balanceError !== "needs_login") {
+      await serial(async () => {
+        const { accounts, accountStates } = await data();
+        const current = accounts.find(item => item.id === accountId && item.token === account.token);
+        if (!current) return;
+        const state = accountStates[accountId];
+        if (current.identityError !== "needs_login" && state?.lastResult?.status !== "needs_login" && state?.balanceError !== "needs_login") return;
+        if (current.identityError === "needs_login") current.identityError = null;
+        restoreProtocolLoginState(state);
+        await chrome.storage.local.set({ accounts, accountStates });
+      });
+    }
     return { account, result };
   });
 }
@@ -1072,6 +1084,10 @@ async function syncProtocolAccountSession(message, sender) {
 }
 
 function restoreProtocolLoginState(state) {
+  if (state?.balanceError === "needs_login") {
+    state.balanceError = null;
+    state.balanceErrorAt = null;
+  }
   if (state?.lastResult?.status === "needs_login") {
     Object.assign(state, { blockedDay: null, retryAt: null,
       lastResult: { status: "logged_in", message: "登录已恢复，可继续签到", at: Date.now() } });

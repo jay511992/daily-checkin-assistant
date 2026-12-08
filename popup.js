@@ -211,8 +211,11 @@ function renderAccounts(now = Date.now()) {
       status.className = "account-row-result";
       status.textContent = currentRun ? site === "freegg" ? "正在刷新余额" : "正在签到"
         : accountResultText(account, snapshot.accountStates[account.id], now);
-      if (!currentRun && account.identityError === "needs_login") {
+      const balanceError = snapshot.accountStates[account.id]?.balanceError;
+      if (!currentRun && (account.identityError === "needs_login" || (!balanceSites.includes(site) && balanceError === "needs_login"))) {
         status.textContent += site === "freegg" ? " · 登录授权失效，请重新添加账号" : " · 登录已失效，请更新登录";
+      } else if (!currentRun && !balanceSites.includes(site) && snapshot.accountStates[account.id]?.balanceErrorAt) {
+        status.textContent += balanceError === "needs_attention" ? " · 余额查询需要处理验证" : " · 余额读取失败，请稍后重试";
       }
       const run = document.createElement("button");
       run.className = "account-row-run";

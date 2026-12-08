@@ -124,10 +124,16 @@ export async function readProtocolAccountIdentity(site, token, fetchImpl = fetch
 
 async function accountBalanceDetails(site, token, fetchImpl, signal) {
   const config = ACCOUNT_API[site];
-  const body = await apiRequest(site, token, config.balance || config.profile, "GET", fetchImpl, signal);
+  const statusBalance = site === "chatflows" || site === "omniai";
+  const profilePath = statusBalance ? "/api/v1/auth/me" : config.balance || config.profile;
+  const body = await apiRequest(site, token, profilePath, "GET", fetchImpl, signal);
   const profile = apiKeyData(body);
   const metadata = accountMetadata(site, profile);
   let balance = boundedNumber(profile.balance);
+  if (statusBalance) {
+    const status = wrappedData(await apiRequest(site, token, config.profile, "GET", fetchImpl, signal));
+    balance = boundedNumber(status.balance);
+  }
   if (site === "freegg") {
     const quota = boundedNumber(profile.quota);
     const settings = apiKeyData(await apiRequest(site, token, "/api/status", "GET", fetchImpl, signal));
@@ -141,7 +147,6 @@ async function accountBalanceDetails(site, token, fetchImpl, signal) {
 
 export async function readProtocolAccountBalance(site, token, fetchImpl = fetch, { expectedExternalId, signal } = {}) {
   assertToken(site, token);
-  if (!BALANCE_SITES.includes(site)) throw new Error("该站点暂不支持独立刷新余额");
   try {
     const profile = await accountBalanceDetails(site, token, fetchImpl, signal);
     if (expectedExternalId && profile.externalId !== expectedExternalId) throw new Error("needs_login");
@@ -265,13 +270,16 @@ export async function runProtocolCheckin(site, token, fetchImpl = fetch, { expec
       const claim = apiKeyData(await apiRequest(site, token, "/api/v1/redeem/checkin", "POST", fetchImpl, signal));
       if (!(claim?.checked_in === true || claim?.checkedIn === true)) throw new Error("invalid_response");
       let updated = null;
-      try { updated = apiKeyData(await apiRequest(site, token, "/api/v1/auth/me", "GET", fetchImpl, signal)); } catch {}
+      let balanceError;
+      try { updated = apiKeyData(await apiRequest(site, token, "/api/v1/auth/me", "GET", fetchImpl, signal)); }
+      catch (error) { balanceError = unauthorizedResult(error).status; }
       const amount = boundedNumber(claim.reward) ?? reward;
       const balance = boundedNumber(updated?.balance);
       const balanceBefore = boundedNumber(user.balance);
       return {
         ...confirmedResult(site, "rewarded", amount, balance),
         externalId: identity.externalId,
+        ...(balanceError ? { balanceError } : {}),
         ...(balance === null || balanceBefore === null ? {} : { balanceDelta: balance - balanceBefore })
       };
     }
@@ -302,10 +310,13 @@ export async function runProtocolCheckin(site, token, fetchImpl = fetch, { expec
       if (signal?.aborted) throw new Error("cancelled");
       const claim = wrappedData(await apiRequest(site, token, "/api/checkin", "POST", fetchImpl, signal));
       let updatedBalance = null;
-      try { updatedBalance = boundedNumber(wrappedData(await apiRequest(site, token, statusPath, "GET", fetchImpl, signal)).balance); } catch {}
+      let balanceError;
+      try { updatedBalance = boundedNumber(wrappedData(await apiRequest(site, token, statusPath, "GET", fetchImpl, signal)).balance); }
+      catch (error) { balanceError = unauthorizedResult(error).status; }
       const amount = boundedNumber(claim.amount);
       return {
         ...confirmedResult(site, "rewarded", amount, updatedBalance),
+        ...(balanceError ? { balanceError } : {}),
         ...(balance === null || updatedBalance === null ? {} : { balanceDelta: updatedBalance - balance })
       };
     }
@@ -332,10 +343,13 @@ export async function runProtocolCheckin(site, token, fetchImpl = fetch, { expec
       if (signal?.aborted) throw new Error("cancelled");
       const claim = wrappedData(await apiRequest(site, token, "/api/checkin", "POST", fetchImpl, signal));
       let updatedBalance = null;
-      try { updatedBalance = boundedNumber(wrappedData(await apiRequest(site, token, statusPath, "GET", fetchImpl, signal)).balance); } catch {}
+      let balanceError;
+      try { updatedBalance = boundedNumber(wrappedData(await apiRequest(site, token, statusPath, "GET", fetchImpl, signal)).balance); }
+      catch (error) { balanceError = unauthorizedResult(error).status; }
       const amount = boundedNumber(claim.amount);
       return {
         ...confirmedResult(site, "rewarded", amount, updatedBalance),
+        ...(balanceError ? { balanceError } : {}),
         ...(balance === null || updatedBalance === null ? {} : { balanceDelta: updatedBalance - balance })
       };
     }

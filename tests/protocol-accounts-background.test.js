@@ -227,6 +227,110 @@ test("balance refresh renews a session without changing check-in records", async
   assert.equal(worker.requests.filter(request => request.method === "POST").length, 1);
 });
 
+for (const expired of [false, true]) {
+  test(`APIFuli balance ${expired ? "renewal" : "verification"} clears a stale login warning and preserves today's claim`, async context => {
+    const lastResult = { status: "rewarded", amount: 0.25, at: 1 };
+    const worker = await createProtocolAccountWorker(context, {
+      accounts: [{ id: "a", site: "apifuli", name: "A", token: validToken, refreshToken, externalId: "17", identityError: "needs_login" }],
+      accountStates: { a: { lastSuccessDay: "2026-12-08", lastResult, balance: { value: 5, at: 1 } } }, tabs: [],
+      fetch: request => request.url.endsWith("/auth/refresh")
+        ? Response.json({ code: 0, data: { access_token: renewedToken, refresh_token: renewedRefreshToken, expires_in: 86400 } })
+        : expired && request.authorization === `Bearer ${validToken}` ? new Response(null, { status: 401 })
+          : Response.json({ code: 0, data: { id: 17, username: "alpha", balance: 12.5 } })
+    });
+    assert.equal((await worker.send({ type: "REFRESH_ACCOUNT_BALANCES", site: "apifuli" })).ok, true);
+    assert.equal(worker.stored.accountStates.a.balance.value, 12.5);
+    assert.equal(worker.stored.accounts[0].identityError, null);
+    assert.equal(worker.stored.accountStates.a.lastSuccessDay, "2026-12-08");
+    assert.deepEqual(worker.stored.accountStates.a.lastResult, lastResult);
+    assert.equal(worker.requests.filter(request => request.method === "POST").length, expired ? 1 : 0);
+    assert.ok(worker.requests.every(request => request.method === "GET" || request.url.endsWith("/auth/refresh")));
+  });
+}
+
+test("a verified account name clears an old balance login warning without refreshing its balance timestamp", async context => {
+  const lastResult = { status: "rewarded", amount: 0.25, at: 1 };
+  const worker = await createProtocolAccountWorker(context, {
+    accounts: [{ id: "a", site: "apifuli", name: "A", token: validToken, externalId: "17", identityError: "needs_login" }],
+    accountStates: { a: { lastSuccessDay: "2026-12-08", lastResult, balance: { value: 5, at: 1 }, balanceError: "needs_login", balanceErrorAt: 2 } },
+    fetch: () => Response.json({ code: 0, data: { id: 17, username: "alpha", balance: 12.5 } })
+  });
+  assert.equal((await worker.send({ type: "REFRESH_ACCOUNT_NAMES" })).ok, true);
+  assert.equal(worker.stored.accounts[0].identityError, null);
+  assert.equal(worker.stored.accountStates.a.balanceError, null);
+  assert.equal(worker.stored.accountStates.a.balanceErrorAt, null);
+  assert.deepEqual(worker.stored.accountStates.a.balance, { value: 5, at: 1 });
+  assert.deepEqual(worker.stored.accountStates.a.lastResult, lastResult);
+  assert.ok(worker.requests.every(request => request.method === "GET"));
+});
+
+test("website session recovery clears old balance login errors but retains verification problems", async context => {
+  for (const balanceError of ["needs_login", "needs_attention"]) {
+    const worker = await createProtocolAccountWorker(context, {
+      accounts: [{ id: "a", site: "apifuli", name: "A", token: validToken, refreshToken, externalId: "17", expiresAt: 1800000000000 }],
+      accountStates: { a: { lastSuccessDay: "2026-12-08", balance: { value: 5, at: 1 }, balanceError, balanceErrorAt: 2 } },
+      fetch: () => Response.json({ code: 0, data: { id: 17, username: "alpha", balance: 12.5 } })
+    });
+    const sender = { id: "test", frameId: 0, url: "https://apifuli.com/checkin", tab: { id: 8, url: "https://apifuli.com/checkin" } };
+    assert.equal((await worker.send({ type: "SYNC_PROTOCOL_ACCOUNT_SESSION", site: "apifuli", externalId: "17",
+      token: renewedToken, refreshToken: renewedRefreshToken, expiresAt: 1900000000000 }, sender)).ok, true);
+    assert.equal(worker.stored.accountStates.a.balanceError, balanceError === "needs_login" ? null : "needs_attention");
+    assert.equal(worker.stored.accountStates.a.balanceErrorAt, balanceError === "needs_login" ? null : 2);
+    assert.deepEqual(worker.stored.accountStates.a.balance, { value: 5, at: 1 });
+  }
+});
+
+test("a failed balance request cannot clear an account's login warning", async context => {
+  const worker = await createProtocolAccountWorker(context, {
+    accounts: [{ id: "a", site: "apifuli", name: "A", token: validToken, refreshToken, externalId: "17", identityError: "needs_login" }],
+    tabs: [], fetch: () => new Response(null, { status: 503 })
+  });
+  assert.equal((await worker.send({ type: "REFRESH_ACCOUNT_BALANCES", site: "apifuli" })).ok, true);
+  assert.equal(worker.stored.accounts[0].identityError, "needs_login");
+  assert.equal(worker.stored.accountStates.a.balanceError, "error");
+});
+
+for (const site of ["apikey", "chatflows", "omniai"]) {
+  for (const scenario of ["renew before claim", "renew after claim", "recover final balance"]) {
+    test(`${site} ${scenario} retains the confirmed claim and clears login errors only after verification`, async context => {
+      context.mock.method(Date, "now", () => Date.parse("2026-12-08T05:00:00Z"));
+      let claimed = false;
+      let renewed = false;
+      const worker = await createProtocolAccountWorker(context, {
+        accounts: [{ id: "a", site, name: "A", token: validToken, refreshToken, externalId: "17", identityError: "needs_login" }],
+        accountStates: { a: { balance: { value: 5, at: 1 }, balanceError: "needs_login", balanceErrorAt: 2 } }, tabs: [],
+        fetch: request => {
+          if (request.url.endsWith("/auth/refresh")) {
+            renewed = true;
+            return Response.json({ code: 0, data: { access_token: renewedToken, refresh_token: renewedRefreshToken, expires_in: 86400 } });
+          }
+          if (scenario === "renew before claim" && request.authorization === `Bearer ${validToken}`) return new Response(null, { status: 401 });
+          if (request.method === "POST") {
+            claimed = true;
+            return Response.json({ code: 0, data: { checked_in: true, reward: 2, amount: 2 } });
+          }
+          if (claimed && (!renewed || scenario !== "recover final balance")) return new Response(null, { status: 401 });
+          return Response.json({ code: 0, data: request.url.endsWith("/auth/me") ? { id: 17, username: "fixture", balance: claimed ? 12 : 10 }
+            : { enabled: true, checked_in: claimed, can_checkin: !claimed, reward: 2, balance: claimed ? 12 : 10 } });
+        }
+      });
+      assert.equal((await worker.send({ type: "RUN_ACCOUNT_NOW", accountId: "a" })).started, true);
+      await waitFor(() => worker.stored.state.run === null);
+      const recovered = scenario === "recover final balance";
+      assert.equal(worker.stored.accountStates.a.lastResult.status, "rewarded");
+      assert.equal(worker.stored.accountStates.a.lastResult.amount, 2);
+      assert.equal(worker.stored.accountStates.a.lastSuccessDay, "2026-12-08");
+      assert.equal(worker.stored.accounts[0].identityError, recovered ? null : "needs_login");
+      assert.equal(worker.stored.accountStates.a.balanceError, recovered ? null : "needs_login");
+      assert.equal(worker.stored.accountStates.a.balance.value, recovered ? 12 : 5);
+      assert.equal(worker.stored.accounts[0].refreshToken, renewedRefreshToken);
+      assert.equal(worker.requests.filter(request => request.url.endsWith("/auth/refresh")).length, 1);
+      assert.equal(worker.requests.filter(request => request.method === "POST" && !request.url.endsWith("/auth/refresh")).length, 1);
+      assert.equal(worker.created.length, 0);
+    });
+  }
+}
+
 test("updating a saved login keeps its name, identity and previous check-in records", async context => {
   const worker = await createProtocolAccountWorker(context, {
     accounts: [{ id: "a", site: "apikey", name: "A", token: validToken, externalId: "17", createdAt: 1 }],
