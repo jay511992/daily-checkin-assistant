@@ -15,6 +15,9 @@ body { width: 410px; max-width: 100%; margin: 0; }
 .app-header { display: flex; align-items: center; gap: 9px; padding: 14px 16px 10px; }
 h1 { flex: 1; font-size: 16px; margin: 0; letter-spacing: -.3px; }
 main { padding: 0 16px 12px; }
+.app-footer { display: flex; justify-content: flex-end; padding: 0 16px 12px; }
+.app-footer a { display: inline-flex; align-items: center; gap: 4px; padding: 4px 0; color: var(--muted); font-size: 12px; line-height: 1.6; text-decoration: none; }
+.app-footer a:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
 button { font: inherit; cursor: pointer; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: inherit; padding: 7px 10px; }
 button:hover { filter: brightness(.96); }
 button:disabled { cursor: wait; opacity: .6; }
